@@ -1,0 +1,57 @@
+# Local workbench state, reports and profile overrides
+/runs/
+/local_sample.txt
+/demo.txt
+*.log
+*.tmp
+*.local
+.env
+.env.*
+*.pem
+*.key
+
+# User models, slicer output and screenshots. Keep only the synthetic fixtures.
+*.stl
+*.obj
+*.3mf
+*.gcode
+*.gcode.*
+*.step
+*.stp
+*.amf
+*.zip
+*.7z
+*.rar
+*.npz
+*.npy
+/tests/*.png
+!/examples/thin_walls/ThinWalls.3mf
+!/examples/thin_walls/ThinWalls_Repaired.3mf
+!/examples/thin_walls/baseline/plate1/plate_1.gcode
+!/examples/thin_walls/baseline/plate2/plate_2.gcode
+
+# Local notes and agent instructions
+*.md
+!/README.md
+.codex/
+.claude/
+.agents/
+
+# Python, editor and OS files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

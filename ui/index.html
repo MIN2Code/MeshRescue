@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>破面拯救器 · Mesh Rescue v1.3</title>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./project.css">
+  <link rel="icon" type="image/svg+xml" href="./mark.svg">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="./mark.svg" width="35" height="35" alt=""><div>破面拯救器<small>Mesh Rescue v1.3</small></div></div>
+  <a id="projectBack" hidden><i data-icon="left"></i>返回工程</a>
+  <div class="file" id="file" hidden><i data-icon="cube"></i><span id="filename"></span></div>
+  <div class="actions">
+    <button id="sample" class="plain" hidden><i data-icon="sample"></i>示例模型</button>
+    <button id="recent" class="plain" title="最近的 3MF 工程" aria-label="最近工程"><i data-icon="clock"></i><span>最近工程</span></button>
+    <button id="open"><i data-icon="import"></i>导入<span class="wide">STL / 3MF</span></button>
+    <input type="file" id="stl" accept=".stl,.3mf" hidden>
+    <button id="exportHistory" class="dark" hidden><i data-icon="export"></i>导出记录<span id="nExports"></span></button>
+    <div class="dropdown">
+      <button id="save" class="dark" aria-expanded="false" disabled><i data-icon="export"></i>导出<span class="wide">修复件</span><i data-icon="down"></i></button>
+      <div id="downloads" class="panel" hidden>
+        <button id="openBBS" class="plain" hidden><i data-icon="export"></i>在 Bambu Studio 中打开</button>
+        <a id="save-stl" download><i data-icon="cube"></i><span>修复后的 STL</span></a>
+        <a id="save-project" download><i data-icon="stack"></i>工程 3MF</a>
+        <a id="save-report" download><i data-icon="report"></i>检测报告</a>
+        <p>回到 Bambu Studio，右键单个零件，选「替换为 STL」。请核对姿态、涂色和支撑后重新切片。</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="projectBoard" hidden aria-label="3MF 盘列表">
+    <div class="project-head">
+      <div class="project-meta">
+        <h1 id="projectName">载入 3MF 工程</h1>
+        <div id="plateTotal" class="sub"></div>
+      </div>
+      <div class="project-state" role="status" aria-live="polite">
+        <div class="row"><span id="projectStage">正在读取工程</span><b id="projectPercent"></b></div>
+        <progress id="projectProgress" max="100"></progress>
+      </div>
+      <button id="scanControl" hidden></button>
+    </div>
+    <div id="projectMessage" role="alert" hidden></div>
+    <div class="plate-workspace">
+      <div class="plate-column">
+        <div class="plate-heading">打印盘</div>
+        <div id="plateList" role="group" aria-label="筛选打印盘"></div>
+      </div>
+      <div class="parts-column">
+        <div class="parts-filter">
+          <label class="part-search"><i data-icon="search"></i><input type="search" id="partSearch" placeholder="搜索零件名" aria-label="搜索零件名"></label>
+          <select id="partFilter" aria-label="筛选零件">
+            <option value="all">所有零件</option>
+            <option value="priority">结果优先</option>
+            <option value="risk">中高风险</option>
+            <option value="selected">已选修复</option>
+            <option value="processed">处理结果</option>
+            <option value="done">可写回</option>
+            <option value="write">已选写回</option>
+            <option value="error">失败 / 不支持</option>
+          </select>
+          <button id="selectRisk" class="plain" title="添加当前列表中可修复的中高风险零件">选中风险件</button>
+        </div>
+        <div id="plateWarnings" hidden></div>
+        <div class="parts-scroll" id="partScroll">
+          <table id="partsTable" aria-label="3MF 零件列表">
+            <thead><tr>
+              <th scope="col"><label><input type="checkbox" id="selectParts" aria-label="选择当前列表中可修复的零件">修复</label></th>
+              <th scope="col">零件</th>
+              <th scope="col" title="按模型几何初筛，实际缺失情况需复切确认">薄壁风险</th>
+              <th scope="col">处理状态</th>
+              <th scope="col"><label><input type="checkbox" id="selectWrites" aria-label="勾选当前列表中可写回的结果">写回</label></th>
+              <th scope="col" aria-label="零件详情"></th>
+            </tr></thead>
+            <tbody id="partRows"></tbody>
+          </table>
+          <div id="noParts" hidden></div>
+        </div>
+        <div class="parts-foot">
+          <span id="partSummary"></span>
+          <button id="clearParts" class="plain">清空修复选择</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="stage" aria-label="模型工作区">
+    <div id="canvas"></div>
+    <nav id="views" aria-label="显示方式" class="panel">
+      <button data-view="original" aria-pressed="true" disabled>原始模型</button>
+      <button data-view="scan" disabled>薄壁检测</button>
+      <button data-view="plain" disabled>修复模型</button>
+      <button data-view="fixed" disabled>修复标记</button>
+      <button data-view="paths" disabled>复切走线</button>
+    </nav>
+    <div id="gizmo" aria-label="点击坐标轴切换视角" hidden></div>
+    <div id="tools" hidden>
+      <div id="modes" class="panel" role="group" aria-label="模型操作">
+        <button title="旋转与平移 (V)" data-mode="orbit" aria-pressed="true"><i data-icon="rotate"></i><span>旋转</span></button>
+        <button title="标记禁止修改的面 (P)" data-mode="protect"><i data-icon="shield"></i><span>保护</span></button>
+        <button title="指定优先修复的面 (B)" data-mode="force"><i data-icon="brush"></i><span>修复</span></button>
+        <button title="擦除面标记 (E)" data-mode="erase"><i data-icon="erase"></i><span>擦除</span></button>
+      </div>
+      <div id="brushSettings" class="panel" hidden>
+        <label for="radius">笔刷半径 <output id="radiusLabel">20 px</output></label>
+        <input type="range" id="radius" min="4" max="80" step="1" value="20">
+        <div class="counts"><span class="protect">保护 <b id="countProtect">0</b></span><span class="force">修复 <b id="countForce">0</b></span></div>
+        <div class="row"><button id="undo" title="撤销上一次标记 (Ctrl+Z)" disabled><i data-icon="undo"></i>撤销</button><button id="clear" disabled>清空</button></div>
+      </div>
+    </div>
+    <div id="brush" hidden></div>
+    <div class="panel fit" id="fitPanel" hidden>
+      <button id="fit" title="复位视角 (F)" aria-label="复位视角"><i data-icon="fit"></i></button>
+      <button id="spots" title="突出显示缺失与恢复的采样面中心 (M)" aria-label="突出采样面" aria-pressed="true" hidden><i data-icon="spots"></i></button>
+      <button id="grid" title="切换参考网格" aria-label="参考网格" aria-pressed="true"><i data-icon="grid"></i></button>
+    </div>
+    <div id="scale" hidden><span></span></div>
+    <div id="legend" hidden></div>
+    <div id="intro">
+      <div id="showcase" class="sub">曲面示意</div>
+      <h1>拖入 STL 或 3MF，检查薄壁</h1>
+      <p>修复单件，或从多盘工程中挑选零件</p>
+      <div class="row"><button id="startOpen" class="primary"><i data-icon="import"></i>选择文件</button>
+        <button id="startSample" hidden>STL 示例</button></div>
+      <div id="thinTest" class="row" hidden>
+        <button id="example" class="plain" title="第二盘的双薄片用于复现切片缺线。点击创建独立测试工程。"><i data-icon="stack"></i>薄壁测试工程</button>
+        <a href="/api/projects/example.3mf" download title="下载原始测试工程" aria-label="下载原始薄壁测试工程"><i data-icon="import"></i></a>
+        <a id="regression" href="/regression/latest.html" target="_blank" rel="noopener" hidden>回归报告</a>
+      </div>
+    </div>
+    <div id="busy" class="panel" role="status" hidden>
+      <div class="row"><i class="spinner"></i><strong id="phase"></strong><span id="progressText"></span></div>
+      <progress id="progress" max="100"></progress>
+    </div>
+    <div class="panel" id="layerPanel" hidden>
+      <div class="row">
+        <div class="switch"><button id="before" aria-pressed="false">修复前</button><button id="after" aria-pressed="true">修复后</button></div>
+        <label for="layerNo" title="合并修复前后的打印层高度，同一编号对应相同的打印高度。">对照层</label><input id="layerNo" type="number" min="1" step="1" value="1"><span id="layerTotal"></span>
+        <span id="z"></span>
+      </div>
+      <div class="row"><button id="prev" class="plain" title="上一层" aria-label="上一层"><i data-icon="left"></i></button>
+        <input type="range" id="layer" aria-label="切换层" min="1" value="1">
+        <button id="next" class="plain" title="下一层" aria-label="下一层"><i data-icon="right"></i></button>
+      </div>
+    </div>
+    <div id="notice" class="panel" role="alert" hidden><i data-icon="info"></i><span></span><button class="plain" title="关闭" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <div id="drop" hidden>松开导入 STL 或 3MF</div>
+    <footer>
+      <span id="dims"></span>
+      <span id="hints"></span>
+      <button id="compare" hidden aria-pressed="false" aria-keyshortcuts="Space" title="按住此按钮或空格键查看同一视角的原件，松开恢复"><span>按住看原件</span><kbd>空格</kbd></button>
+    </footer>
+  </section>
+  <aside>
+    <div class="settings">
+      <section id="projectInfo" hidden>
+        <h2><i data-icon="cube"></i><span id="projectTitle">工程设置</span></h2>
+        <p id="machine"></p>
+        <p id="profileNote" hidden></p>
+        <p id="partHint" hidden></p>
+        <a id="latest" hidden>切换到本件最新结果</a>
+        <div id="projectWarnings"></div>
+      </section>
+      <section id="results" hidden>
+        <h2><i data-icon="report"></i><span id="resultsTitle">检测结果</span><span id="verified"></span></h2>
+        <div id="coverage" hidden>
+          <div class="row"><span>原缺失采样点恢复率</span><strong id="rate"></strong></div>
+          <div class="meter"><div></div></div>
+          <div class="row stats"><div>原缺失<b id="missing"></b></div><div>已恢复<b id="recovered"></b></div><div>新增缺失<b id="lost"></b></div></div>
+          <p id="net"></p>
+        </div>
+        <dl>
+          <div id="passRow" hidden><dt>修复轮次</dt><dd id="passes"></dd></div>
+          <div id="sectionRow" hidden><dt title="独立采样原模型的薄壁截面，检查修复前后的挤出走线覆盖。">截面采样覆盖率</dt><dd id="sectionRate"></dd></div>
+          <div id="gapRow" hidden><dt title="原有窄缝中新增的走线覆盖，需逐层检查是否可能粘连。">新增窄缝风险</dt><dd id="gaps"></dd></div>
+          <div id="biasRow" hidden><dt title="面中心与水平截面的选侧采样，分配比例达到 60:40，同一面可能有多个采样点。">偏向一侧增厚</dt><dd id="biased"></dd></div>
+          <div><dt title="相对面间距估算，小于 0.4 mm 的候选表面积。包含两侧，不等同于切片缺失面积。">薄壁候选面积 <span class="sub">双面</span></dt><dd id="area"></dd></div>
+          <div id="motion"><dt>移动顶点 / 最大位移</dt><dd id="moved"></dd></div>
+          <div id="shapeRow" hidden>
+            <dt>保形约束 <span class="sub" id="shapeStatus"></span></dt>
+            <dd id="maxBend" title="最终模型相邻面夹角相对于原件的最大变化"></dd>
+          </div>
+          <div id="creaseRow" hidden title="原网格相邻面法线夹角的大小变化超过 20° 的边数。在补洞前统计本轮位移调整前后，不含新增补面。">
+            <dt>折角变化超 20° <span class="sub">保形前后</span></dt><dd id="creases"></dd>
+          </div>
+        </dl>
+        <div id="warnings"></div>
+      </section>
+      <section>
+        <h2><i data-icon="settings"></i>修复设置<span class="preset">智能平衡</span><button class="plain" id="defaults" title="恢复默认参数"><i data-icon="undo"></i>重置</button></h2>
+        <div class="formrow">
+          <label for="shape_guard" title="开启时保护拼接面和尖端，并限制相邻面夹角变化。关闭后仍保留笔刷和基础安全检查。">加强保形</label>
+          <input type="checkbox" role="switch" id="shape_guard" aria-describedby="shapeHint" checked>
+        </div>
+        <p id="shapeHint"></p>
+        <div class="formrow">
+          <label for="direction">增厚方向</label>
+          <select id="direction" aria-describedby="directionHint">
+            <option value="auto">智能选侧</option><option value="symmetric">双向均分</option><option value="inner">优先向内</option>
+          </select>
+        </div>
+        <p id="directionHint"></p>
+        <label class="param" for="target">目标厚度<span class="num"><input type="number" id="target" min=".3" max=".7" step=".01" value=".45" required>mm</span></label>
+        <input type="range" id="targetRange" aria-label="目标厚度" min=".3" max=".7" step=".01" value=".45">
+        <label class="param" for="max_move" title="限制每个顶点的移动距离，模型总尺寸仍可能改变。">单个顶点位移上限<span class="num"><input type="number" id="max_move" min=".01" max=".35" step=".01" value=".18" required>mm</span></label>
+        <input type="range" id="max_moveRange" aria-label="单个顶点位移上限" min=".01" max=".35" step=".01" value=".18">
+      </section>
+      <section>
+        <h2><i data-icon="stack"></i><label for="verify">Bambu Studio 复切</label><input type="checkbox" role="switch" id="verify" checked></h2>
+        <fieldset id="slicer">
+          <div class="formrow"><label for="mode">墙生成器</label><select id="mode"><option value="arachne">Arachne</option><option value="classic">经典</option></select></div>
+          <div class="formrow"><label for="layer_height">层高</label><select id="layer_height"><option>0.08 mm</option><option>0.12 mm</option><option>0.16 mm</option><option>0.20 mm</option></select></div>
+          <div class="formrow">
+            <label for="max_passes" title="按复切结果继续修复，保留较好的轮次，可提前结束。">修复轮数上限</label>
+            <select id="max_passes"><option value="1">1 轮</option><option value="2">2 轮</option><option value="3" selected>3 轮</option></select>
+          </div>
+        </fieldset>
+        <p id="conditions">P2S · 0.4 mm 喷嘴 · PLA Basic<br>原始方向，100% 落床，无支撑。仅比较走线，实打前请检查悬空和装配间隙。</p>
+      </section>
+    </div>
+    <div class="runbox">
+      <p id="pending" hidden>当前展示上次结果。设置或标记已更改，请重新修复后再导出。</p>
+      <a id="partListLink" hidden>返回工程，勾选要写回的零件</a>
+      <label id="writeOne" hidden><input type="checkbox" id="writePart">将此结果写回新 3MF</label>
+      <div id="repairScope" hidden></div>
+      <button class="primary" id="run" disabled><i data-icon="repair"></i><span>一键修复并复切</span></button>
+      <div id="writeBar" hidden>
+        <div class="row"><span id="writeScope"></span><button class="plain" id="writeAll">全选可写回</button></div>
+        <button class="dark" id="exportProject" disabled><i data-icon="export"></i><span>导出新 3MF</span></button>
+      </div>
+    </div>
+  </aside>
+</main>
+<dialog id="projectDialog" aria-labelledby="dialogTitle">
+  <div class="dialog-head"><h2 id="dialogTitle"></h2><button class="plain" id="closeDialog" title="关闭" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div id="dialogBody"></div>
+  <div id="dialogActions"></div>
+</dialog>
+<noscript>请在支持 JavaScript 和 WebGL 的浏览器中打开。</noscript>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
