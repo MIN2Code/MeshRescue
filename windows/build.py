@@ -83,7 +83,7 @@ def unpack(runtime):
                 shutil.copyfile(dll,runtime/dll.name)
     (runtime/'python312._pth').write_text('python312.zip\n.\npackages\n../app\n',encoding='ascii')
     (runtime.parent/'ThirdParty.txt').write_text(
-        'Mesh Rescue 1.4 for Windows x64\n\n'
+        'Mesh Rescue 1.4.1 for Windows x64\n\n'
         'The embedded Python runtime and packages retain their respective licenses.\n'
         'Open3D uses the CPU extension with a minimal import wrapper.\n'
         'Microsoft Visual C++ runtime files are distributed with this application.\n'
@@ -109,7 +109,7 @@ def main():
     if sys.platform!='win32':
         raise SystemExit('Use the x64 VS 2022 developer shell on Windows.')
     DEST.mkdir(exist_ok=True)
-    exe=DEST/'MeshRescue-1.4-win-x64.exe'
+    exe=DEST/'MeshRescue-1.4.1-win-x64.exe'
     compiler=Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     with tempfile.TemporaryDirectory(dir=DEST) as temp:
         work=Path(temp)

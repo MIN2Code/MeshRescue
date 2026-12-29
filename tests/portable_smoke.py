@@ -66,7 +66,10 @@ def smoke(binary, with_slicer):
                     time.sleep(.45)
             else:
                 raise TimeoutError('Server did not start: '+(folder/'test.log').read_text(encoding='utf8',errors='replace')[-700:])
-            assert info['version']=='1.4' and info['thin_walls'] and not info.get('sample')
+            assert info['version']=='1.4.1' and info['thin_walls'] and not info.get('sample')
+            with urllib.request.urlopen(base+'/',timeout=8) as res:
+                home=res.read().decode('utf8')
+            assert '薄面拯救器' in home and 'Mesh Rescue v'+info['version'] in home
             assert not with_slicer or info['bbs']
             print('Server:',info,flush=True)
             pid=api('/api/projects/example',{})['id']

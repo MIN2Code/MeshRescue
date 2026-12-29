@@ -1,6 +1,6 @@
-# 破面拯救器 · Mesh Rescue
+# 薄面拯救器 · Mesh Rescue
 
-用 FDM 打印手办时，发尖、裙摆或翅膀可能在切片后出现缺口。破面拯救器会找出过薄的区域并局部增厚，尽量保留原有轮廓和纹理。
+模型预览里明明完整，切片后发尖、裙摆或翅膀却少了一块？用 FDM 打印时，局部太薄可能让切片器排不下走线。薄面拯救器会找出这些薄壁，局部加厚，尽量保留原来的轮廓和纹理。
 
 **[下载 Windows x64 免安装版](https://github.com/MIN2Code/MeshRescue/releases/latest)** · [反馈修复失败](https://github.com/MIN2Code/MeshRescue/issues/new?template=repair-failure.yml)
 

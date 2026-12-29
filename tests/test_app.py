@@ -85,6 +85,7 @@ class MeshTests(unittest.TestCase):
             self.assertEqual(app.get('/api/jobs/out/repaired').status_code,404)
             r=execute(run,job,dict(verify=False),fix=heal.clean)
             state=read(run/'status.json')
+            self.assertEqual(r['version'],app.get('/api/info').get_json()['version'])
             self.assertEqual(state['status'],'done')
             self.assertIsNone(r['stats']['missing'])
             self.assertEqual(src.read_bytes(),orig)

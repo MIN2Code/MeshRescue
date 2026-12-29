@@ -13,7 +13,7 @@ import webbrowser
 from flask import Flask, request, send_file, abort, jsonify, Response
 from werkzeug.exceptions import HTTPException
 
-from pipeline import ROOT, JOBS, SAMPLE, start, read, dump, phase, parameters
+from pipeline import VERSION, ROOT, JOBS, SAMPLE, start, read, dump, phase, parameters
 import bbs
 import project_api
 from regression import watch
@@ -92,7 +92,7 @@ def info():
     return jsonify(bbs=available,sample=SAMPLE.is_file() or bool(demo),demo=demo,
                    regression=read(report).get('status') if report.exists() else None,
                    thin_walls=project_api.EXAMPLE.is_file(),
-                   service="mesh-rescue-v1",version="1.4")
+                   service="mesh-rescue-v1",version=VERSION)
 
 
 @app.get('/regression/latest.html')
@@ -253,7 +253,7 @@ if __name__=='__main__':
     with make_server("127.0.0.1",port,app,threaded=True) as http:
         project_api.recover_on_start()
         url=f"http://127.0.0.1:{http.server_port}/"
-        print("破面拯救器  "+url,flush=True)
+        print("薄面拯救器  "+url,flush=True)
         if '--no-browser' not in sys.argv:
             threading.Timer(.3,webbrowser.open,args=(url,)).start()
         http.serve_forever()

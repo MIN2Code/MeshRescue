@@ -6,7 +6,7 @@ from . import versions as v, runner, watch
 
 
 def main():
-    ap=argparse.ArgumentParser(description='破面拯救器 · 两盘薄壁自动回归')
+    ap=argparse.ArgumentParser(description='薄面拯救器 · 两盘薄壁自动回归')
     arg=ap.add_mutually_exclusive_group()
     arg.add_argument('--if-changed',action='store_true',help='仅在源代码变化时实切，可供提交前检查')
     arg.add_argument('--enable-auto',action='store_true',help='启用本项目的后台监听')

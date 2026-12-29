@@ -57,7 +57,7 @@ def plot(data):
         raise ValueError("逐点记录与汇总数量不一致。")
     cfg=data["gcode"]["1_before"]["settings"]
     box(0,0,w,177,INK)
-    text(58,40,"破面拯救器    /    双盘基准件",23,"#98D7C9",True)
+    text(58,40,"薄面拯救器    /    双盘基准件",23,"#98D7C9",True)
     text(58,95,"薄壁走线覆盖对比",46,"white",True)
     mode = "全局经典墙" if all(p["settings"]["wall_generator"]=="classic" for p in data["gcode"].values()) else ""
     text(58,147,f'喷嘴 {cfg["nozzle_diameter"]} mm     层高 {cfg["layer_height"]} mm     首层 {float(cfg["initial_layer_print_height"]):.2f} mm     无支撑     {mode}',21,"#DEEBEE")

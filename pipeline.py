@@ -11,6 +11,7 @@ from guard import collisions
 from paths import Toolpath
 import bbs
 
+VERSION = "1.4.1"
 DEFAULTS = dict(mode="classic", verify=True, layer_height=.08, target=.45,
                 max_move=.18, protect=[], force=[], direction='auto', max_passes=3,
                 shape_guard=True)
@@ -164,7 +165,7 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
     base='/api/jobs/'+folder.name+'/'
     files=dict(original='/api/jobs/'+source.name+'/original',flags=base+'flags',
                repaired=base+'repaired',report=base+'report')
-    report=dict(algorithm="Mesh Rescue · 智能平衡",version="1.4",coordinates="mm",params=p,
+    report=dict(algorithm="Mesh Rescue · 智能平衡",version=VERSION,coordinates="mm",params=p,
                 input_bounds=s.bounds.tolist(),reference=source.name)
     before=orig=sections=details=contact=None
     proposal=p

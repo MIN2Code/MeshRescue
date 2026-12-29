@@ -406,7 +406,7 @@ def render(summary:dict)->str:
     valid=status in ('pass','regression','incompatible') and any(
         _can_compare(c) and (c.get('rows') or c.get('totals')) for _,_,c in bases)
     header = (
-        '<header><div class="product"><i aria-hidden="true"></i>破面拯救器 <span>Mesh Rescue</span></div>'
+        '<header><div class="product"><i aria-hidden="true"></i>薄面拯救器 <span>Mesh Rescue</span></div>'
         f'<span class="slicer">Bambu Studio {_text(context.get("slicer_version"))}</span></header>'
         f'<main><div class="lead"><div><div class="title"><h1>薄壁回归报告</h1>{_badge(status)}</div>'
         f'<p>{_when(summary.get("started_at"))}　{_text(task)}　<span class="time">{elapsed}</span></p>'

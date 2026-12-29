@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢帮忙改进破面拯救器！每个案例请单独提交。**本仓库公开，文字和附件任何人都能看到。**
+        感谢帮忙改进薄面拯救器！每个案例请单独提交。**本仓库公开，文字和附件任何人都能看到。**
         不需要提供完整模型。请优先提供失败位置的截图或自行创建的最小复现件。
         请勿上传无权公开的商业模型、私人 3MF 工程、完整 G-code、账号、设备标识或未经检查的日志。
   - type: dropdown
@@ -28,7 +28,7 @@ body:
     id: environment
     attributes:
       label: 软件与系统版本
-      placeholder: "例如 Mesh Rescue 1.4 免安装版，Windows 11，Bambu Studio 2.9.2"
+      placeholder: "例如 Mesh Rescue 1.4.1 免安装版，Windows 11，Bambu Studio 2.9.2"
     validations:
       required: true
   - type: input

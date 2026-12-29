@@ -8,10 +8,10 @@ using System.Text;
 using System.Threading;
 
 [assembly: AssemblyTitle("Mesh Rescue")]
-[assembly: AssemblyProduct("破面拯救器")]
+[assembly: AssemblyProduct("薄面拯救器")]
 [assembly: AssemblyDescription("Mesh Rescue · Local thin-wall repair workbench")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
 
 internal static class Launcher
 {
@@ -19,7 +19,7 @@ internal static class Launcher
     private static string Runtime()
     {
         string parent = Path.Combine(Home, "MeshRescue-data");
-        string dir = Path.Combine(parent,"1.4-" + Payload.ID.Substring(0,12));
+        string dir = Path.Combine(parent,"1.4.1-" + Payload.ID.Substring(0,12));
         if (File.Exists(Path.Combine(dir,"python","python.exe")) &&
             File.Exists(Path.Combine(dir,"app","server.py"))) return dir;
         Directory.CreateDirectory(parent);
@@ -66,12 +66,12 @@ internal static class Launcher
         Console.OutputEncoding=new UTF8Encoding(false);
         try
         {
-            Console.Title="破面拯救器 · Mesh Rescue 1.4";
+            Console.Title="薄面拯救器 · Mesh Rescue 1.4.1";
             int port;
             if(!Int32.TryParse(Environment.GetEnvironmentVariable("MESH_RESCUE_PORT"),out port)
                 || port<1 || port>65535) port=8773;
             string url="http://127.0.0.1:"+port+"/";
-            Console.WriteLine("破面拯救器 1.4   "+url);
+            Console.WriteLine("薄面拯救器 1.4.1   "+url);
             if(Running(url))
             {
                 if (test) return 2;
