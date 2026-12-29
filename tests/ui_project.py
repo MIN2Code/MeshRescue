@@ -122,6 +122,8 @@ class Fixture:
                     return r.fulfill(json={'id':PID,'export':'failed'},status=202)
                 assert body['jobs']=={oid:self.find(oid)['job'] for oid in body['objects']}
                 entry=dict(id='copy1',objects=body['objects'],name='霜星_修复_01.3mf',
+                           plate_review=dict(status='review',plates=[dict(plate='1',status='review',
+                              message='测试底筏',objects=[dict(name='测试件',split_layers=2,return_layers=3,raft_lift_mm=.50)])]),
                            url='/outputs/plate.3mf',created='2026-12-27T10:23:00+08:00')
                 self.state['exports'].append(entry)
                 self.state.update(error='',stage='工程副本已生成')
@@ -260,8 +262,13 @@ def test_project_ui(visual=False):
         expect(write(45)).not_to_be_checked()
         q('#exportProject').click()
         expect(q('#dialogBody')).to_contain_text('整盘')
+        expect(q('#verifyPlates')).to_be_checked()
         q('#dialogActions .primary').click()
         expect(q('#dialogTitle')).to_have_text('新工程已生成')
+        assert mock.calls[-1][1]['verify_plates']
+        expect(q('#dialogBody')).to_contain_text('断线 2 层')
+        expect(q('#dialogBody')).to_contain_text('折返 3 层')
+        expect(q('#dialogBody')).to_contain_text('底筏 0.50 mm')
         expect(q('#dialogBody a')).to_have_attribute('href',BASE+'/outputs/plate.3mf')
         assert set(mock.calls[-1][1]['objects'])=={'27','47'}
         q('#dialogBody button').click()

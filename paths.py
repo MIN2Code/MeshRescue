@@ -63,8 +63,9 @@ def _arc(x, y, end_x, end_y, p, cw, width):
     yield x, y, end_x, end_y, width
 
 
-def _parse(lines):
+def _parse(lines, *, object_id=None, wall_layers=None):
     z, height, layers = [], [], []
+    wall, exterior, current = [], False, None
     layer, top, h = [], None, None
     x = y = None
     e = 0.0
@@ -84,6 +85,9 @@ def _parse(lines):
         z.append(top)
         height.append(actual_h)
         layers.append(np.asarray(layer, dtype=np.float32))
+        if wall_layers is not None:
+            wall_layers.append(np.asarray(wall,dtype=np.float32).reshape(-1,5))
+            wall.clear()
         layer.clear()
 
     for raw in lines:
@@ -108,11 +112,14 @@ def _parse(lines):
             elif tag.startswith("LAYER_HEIGHT:") and not layer:
                 h = float(tag.split(":", 1)[1])
             elif tag.startswith("FEATURE:"):
-                model = tag.split(":", 1)[1].strip().lower() in _MODEL
+                feature = tag.split(":", 1)[1].strip().lower()
+                model = feature in _MODEL
+                exterior = feature in ("outer wall","overhang wall")
             elif tag.startswith("LINE_WIDTH:"):
                 width = float(tag.split(":", 1)[1])
             elif tag.startswith("OBJECT_ID:"):
-                objects.add(tag.split(":", 1)[1].strip())
+                current = tag.split(":", 1)[1].strip()
+                objects.add(current)
             elif tag == "WIPE_START":
                 wipe = True
             elif tag == "WIPE_END":
@@ -152,18 +159,22 @@ def _parse(lines):
             xx, yy = p.get("X", x), p.get("Y", y)
         de = p.get("E", 0) if relative_e else p.get("E", e) - e
         e += de
-        if top is not None and model and not wipe and de > 1e-9 and None not in (x, y, xx, yy):
+        if (top is not None and model and not wipe and de > 1e-9 and None not in (x, y, xx, yy)
+                and (object_id is None or current==str(object_id))):
+            start=len(layer)
             if not math.isfinite(width) or width <= 0:
                 raise ValueError("Invalid LINE_WIDTH")
             if move[1] in "23":
                 layer.extend(_arc(x, y, xx, yy, p, move[1] == "2", width))
             elif (x, y) != (xx, yy):
                 layer.append((x, y, xx, yy, width))
+            if exterior and wall_layers is not None:
+                wall.extend(layer[start:])
         x, y = xx, yy
     flush()
     if not z:
         raise ValueError("No Bambu Studio model extrusion found")
-    if len(objects) > 1:
+    if len(objects) > 1 and object_id is None:
         raise ValueError("Slice a single model to measure its extrusion coverage")
     return np.asarray(z), np.asarray(height), layers, center
 
@@ -209,20 +220,35 @@ class Toolpath:
         self._layers = layers
         self._center, self._translation = center, translation
         self.segment_count = sum(map(len, layers))
+        self.walls = layers
+        self.raft_lift = 0.
 
     @classmethod
-    def from_gcode(cls, gcode_path):
+    def from_gcode(cls, gcode_path, *, object_id=None, raft_layers=None):
         path = Path(gcode_path)
+        walls=[]
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
-            data = _parse(stream)
+            data = _parse(stream,object_id=object_id,wall_layers=walls)
         sidecar = path.with_name("placement.json")
         translation = None
         if sidecar.exists():
             meta = json.loads(sidecar.read_text(encoding="utf-8-sig"))
             translation = _offset(meta["translation_mm"])
-        return cls(*data, translation=translation)
+            if raft_layers is None:
+                raft_layers=meta.get("raft_layers",0)
+        tool=cls(*data, translation=translation)
+        tool.walls=walls
+        if int(raft_layers or 0)>0:
+            # Raft and contact height come from the actual first model slab.
+            tool.raft_lift=round(float(tool.z[0]-tool.heights[0]),6)
+            if tool.raft_lift<=0:
+                raise ValueError('工艺要求底筏，但走线中未测得底筏高度。')
+        return tool
 
     def offset_for(self, bounds):
+        return self.placement_for(bounds)+[0.,0.,self.raft_lift]
+
+    def placement_for(self, bounds):
         """XYZ translation from STL to print coordinates for centered, unrotated input."""
         if self._translation is not None:
             return self._translation.copy()

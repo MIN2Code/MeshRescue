@@ -120,6 +120,10 @@ def check_input(req,reference,folder):
         drift.append('修复参数')
     if req.get('test_hash')!=v.test_hash():
         drift.append('排队期间测试工具发生了变化')
+    if req.get('skirt_fixture'):
+        from .skirt import SHA,RAW
+        if req['skirt_fixture']!=SHA or req['raw_fixture']!=RAW:
+            drift.append('裙摆测试件丢失或已变更')
     if drift:
         raise ValueError('固定测试条件已变化，未运行：'+'、'.join(drift))
     if sha256((folder/'source.zip').read_bytes()).hexdigest()!=req['snapshot_sha256']:
@@ -134,6 +138,10 @@ def measure(folder,req):
     with tempfile.TemporaryDirectory(dir=folder,prefix='work-') as tmp:
         work=Path(tmp)
         v.unpack(folder/'source.zip',work,req['source_files'])
+        if req.get('skirt_fixture'):
+            import shutil
+            shutil.copyfile(v.ROOT/'.local-fixtures/skirt.3mf',work/'skirt.3mf')
+            shutil.copyfile(v.ROOT/'.local-fixtures/skirt_original.3mf',work/'skirt_original.3mf')
         env.update(TMP=tmp,TEMP=tmp)
         with (folder/'run.log').open('wb') as log:
             code=subprocess.run([sys.executable,'-B','-u','-m','regression.execute',str(folder)],
@@ -194,6 +202,21 @@ def run(folder):
                 b=compare(golden,data)
                 summary.update(comparison=a,baseline_comparison=b,status=verdict(a,b,evidence['warnings']))
                 summary['reasons']=list(dict.fromkeys(list(evidence['warnings'])+a['reasons']+b['reasons']))
+                for key in (('skirt','skirt_original') if req.get('skirt_fixture') else ()):
+                    from . import skirt
+                    current=v.read(folder/(key+'.json'))
+                    prior=next((r for r in records if r['status'] in ('pass','regression')
+                                and r['code_hash']!=req['code_hash'] and r.get(key)),None)
+                    previous_case=prior[key]['current'] if prior else skirt.reference(key=='skirt_original')
+                    case=skirt.compare(previous_case,current)
+                    if current.get('warning'):
+                        case['reasons'].append(current['warning'])
+                        if case['status']=='pass':
+                            case['status']='regression'
+                    summary[key]=dict(**case,current=current,previous=previous_case,
+                        previous_id=prior['id'] if prior else '本件修复前整盘实测')
+                    summary['reasons'].extend(('原件 · ' if key=='skirt_original' else '01 · ')+x for x in case['reasons'])
+                    summary['status']=verdict(dict(status=summary['status']),case)
     except Exception as e:
         summary.update(status='error',reasons=[str(e)[:500] or type(e).__name__])
         with (folder/'run.log').open('a',encoding='utf-8') as fp:

@@ -424,22 +424,41 @@ export class Viewer {
   }
 
   clearLayer() {
+    this.ends?.dispose();
+    dispose(this.ends);
+    this.ends=null;
+    dispose(this.centerlines);
+    this.centerlines=null;
     dispose(this.filament);
     this.filament = null;
     this.render();
   }
 
-  drawLayer(data,after) {
+  focusIssue([x,y]) {
+    const target=new THREE.Vector3(x,y,this.center.z);
+    this.camera.position.copy(target).add(new THREE.Vector3(0,-this.size*.00001,this.size*5));
+    this.camera.up.set(0,0,1);
+    this.controls.target.copy(target);
+    this.camera.zoom=Math.min(this.controls.maxZoom,(this.camera.right-this.camera.left)/6,
+        (this.camera.top-this.camera.bottom)/6);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.render();
+  }
+
+  drawLayer(data,after,lines=false) {
     this.clearLayer();
     if (!data.length) return;
     const pos = new Float32Array(data.length/5 * 18);
+    const axis=lines?new Float32Array(data.length/5*6):null;
     let j=0;
     for (let i=0; i<data.length; i+=5) {
       const x=data[i], y=data[i+1], u=data[i+2], v=data[i+3], w=data[i+4];
       const k = w / (2 * Math.max(1e-9,Math.hypot(u-x,v-y)));
       const a=(y-v)*k,b=(u-x)*k,z=this.center.z;
-      // True physical width, butt ends. Small end cap gaps are preview-only.
+      // Circular end caps below match the capsule distances used by the audit.
       pos.set([x+a,y+b,z,x-a,y-b,z,u+a,v+b,z,u+a,v+b,z,x-a,y-b,z,u-a,v-b,z],j);
+      if(axis) axis.set([x,y,z,u,v,z],j/3);
       j+=18;
     }
     const g = new THREE.BufferGeometry();
@@ -447,6 +466,22 @@ export class Viewer {
     const m = new THREE.MeshBasicMaterial({color:after ? 0x00776c : 0xc65b21,side:THREE.DoubleSide});
     this.filament = new THREE.Mesh(g,m);
     this.scene.add(this.filament);
+    const caps=new THREE.InstancedMesh(new THREE.CircleGeometry(1,24),
+        new THREE.MeshBasicMaterial({color:m.color,side:THREE.DoubleSide}),data.length/5*2);
+    const mat=new THREE.Matrix4();
+    for(let i=0,k=0;i<data.length;i+=5){
+      const r=data[i+4]/2;
+      for(const j of [i,i+2]) caps.setMatrixAt(k++,mat.makeScale(r,r,1).setPosition(data[j],data[j+1],this.center.z));
+    }
+    this.ends=caps;
+    this.scene.add(caps);
+    if(axis) {
+      const center=new THREE.BufferGeometry();
+      center.setAttribute('position',new THREE.BufferAttribute(axis,3));
+      this.centerlines=new THREE.LineSegments(center,new THREE.LineBasicMaterial({color:0xfff1b6,depthTest:false}));
+      this.centerlines.renderOrder=5;
+      this.scene.add(this.centerlines);
+    }
     this.render();
   }
 

@@ -34,6 +34,9 @@ header{height:66px;border-bottom:1px solid var(--line);padding:0 22px;gap:26px;z
 .file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .actions{margin-left:auto}
 .actions button{font-size:13px}
+#feedback{font-size:13px;color:var(--accent);padding:5px;border-radius:6px;min-height:32px}
+@media(max-width:1100px){#feedback span{display:none}}
+@media(max-width:690px){#feedback{padding:2px}}
 #save{gap:4px}
 #save i:last-child svg{width:14px}
 .dropdown{position:relative}
@@ -114,6 +117,10 @@ progress{display:block;width:100%;margin-top:10px;height:6px;accent-color:var(--
 #drop{position:absolute;inset:6px;display:grid;place-content:center;background:#edfffaed;border:2px dashed var(--accent);border-radius:10px;color:var(--accent);font-size:20px;pointer-events:none}
 #layerPanel{bottom:50px;left:50%;transform:translateX(-50%);width:min(480px,96%);padding:11px}
 #layerPanel .row{gap:5px;font-size:12px}
+#issueTools{padding:1px 0 7px;flex-wrap:wrap}
+#issueTools select{min-width:0;flex:1;height:30px;font-size:12px}
+#issueTools label{display:flex;align-items:center;white-space:nowrap;gap:3px}
+#layerPanel #issueTools + .row{flex-wrap:wrap}
 #layerPanel .row:first-child{margin:0 6px 5px}
 .switch{background:#ecf1f2;padding:3px;margin-right:auto;border-radius:7px}
 .switch button{background:none;min-height:28px;padding:4px 9px;font-size:12px}

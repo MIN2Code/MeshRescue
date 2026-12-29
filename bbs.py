@@ -126,7 +126,15 @@ def make_project(stl, out_dir, *, mode='classic', layer_height=0.08, nozzle=0.4,
     verts, idx = np.unique(mesh.vertices, axis=0, return_inverse=True)
     faces = idx.reshape(-1)[mesh.faces]
     bounds = np.array([verts.min(axis=0), verts.max(axis=0)])
-    offset = _place(bounds, cfg, translation_mm)
+    if translation_mm is None and isinstance(profile,ProjectProfile) and profile.placement is not None:
+        # Keep the original XY when valid; an unsupported/floating placement
+        # must still have a diagnostic on the bed, never an unsolicited export move.
+        try:
+            offset=_place(bounds,cfg,profile.placement)
+        except ValueError:
+            offset=_place(bounds,cfg,None)
+    else:
+        offset = _place(bounds, cfg, translation_mm)
     center = bounds.mean(axis=0)
     pos = ' '.join(f'{x:.10g}' for x in center + offset)
     out.mkdir(parents=True, exist_ok=True)
@@ -175,6 +183,7 @@ def make_project(stl, out_dir, *, mode='classic', layer_height=0.08, nozzle=0.4,
                                 for a, b, c in faces[i:i+16384]).encode())
             f.write(b'</triangles></mesh></object></resources></model>')
     meta = dict(translation_mm=offset.tolist(), bounds_mm=bounds.tolist(), mode=mode,
+                raft_layers=int(cfg.get('raft_layers',0)),
                 layer_height_mm=layer_height, first_layer_mm=float(cfg['initial_layer_print_height']),
                 nozzle_mm=nozzle, source_name=stl.name, printer=cfg['printer_settings_id'],
                 filament=cfg['filament_settings_id'][extruder-1], plate=cfg['curr_bed_type'])
@@ -191,6 +200,13 @@ def _exe_path(exe):
         if candidate and Path(candidate).is_file():
             return Path(candidate).resolve()
     raise FileNotFoundError('Set BAMBU_STUDIO_EXE to the Bambu Studio executable')
+
+
+class SliceError(RuntimeError):
+    """Use the slicer's signed JSON code, never infer the cause from a process crash."""
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
 
 
 def slice_stl(stl, out_dir, *, mode='classic', layer_height=0.08, nozzle=0.4,
@@ -215,7 +231,11 @@ def slice_stl(stl, out_dir, *, mode='classic', layer_height=0.08, nozzle=0.4,
     if cp.returncode != 0 or summary.get('return_code') != 0 or not (dest / 'preview.3mf').exists():
         details = ' '.join(v.get('warning_message','') for v in summary.get('sliced_plates',[]))
         detail = details.strip() or summary.get('error_string','')
-        raise RuntimeError(f'Bambu Studio failed ({cp.returncode}): {detail} See {log}')
+        code = summary.get('return_code')
+        message = f"Bambu Studio 切片失败（{code or cp.returncode}）。{detail}"
+        with log.open('a', encoding='utf8') as f:
+            f.write(f'\n{message}\nprocess={cp.returncode}, mode={mode}, result={result}\n')
+        raise SliceError(code, f'{message} 日志见 {log}')
     objects = summary['sliced_plates'][0]['objects']
     if len(objects) != 1:
         raise RuntimeError('Expected exactly one sliced object')

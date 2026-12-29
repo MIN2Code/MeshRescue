@@ -100,7 +100,7 @@ function change() {
 function setSettings(params={}, restored=false) {
   $('verify').checked = info.bbs!==false && (params.verify??true);
   $('shape_guard').checked=params.shape_guard!==false;
-  $('mode').value=project ? (['classic','arachne'].includes(params.mode)?params.mode:'project') : params.mode==='classic'?'classic':'arachne';
+  $('mode').value=project ? (['classic','arachne'].includes(params.mode)?params.mode:'project') : params.mode==='arachne'?'arachne':'classic';
   // v1.0 used one pass with symmetric displacement. Do not silently display
   // v1.2 defaults as the parameters that produced a previously saved output.
   $('direction').value=params.direction ?? (restored&&!project?'symmetric':'auto');
@@ -148,13 +148,14 @@ function lock(value) {
   configure();
 }
 function showStats(data) {
-  const s=data.stats, fixed=Boolean(data.files.repaired), verified=s.missing!=null;
+  const s=data.stats, fixed=Boolean(data.files.repaired), afterOnly=s.baseline_unavailable===true;
+  const verified=!afterOnly && s.missing!=null;
   const kept=s.selected_pass===0;
   $('results').hidden=false;
   $('resultsTitle').textContent=kept?'已保留原件':fixed?'修复结果':'检测结果';
   $('save').querySelector('.wide').textContent=kept?'原件':'修复件';
   $('save-stl').querySelector('span').textContent=kept?'保留的原始 STL':'修复后的 STL';
-  $('verified').textContent=verified?'已复切':fixed?'未复切':'';
+  $('verified').textContent=afterOnly?'仅修复件已复切':verified?'已复切':fixed?'未复切':'';
   $('area').textContent=Number(s.thin_area).toFixed(2)+' mm²';
   $('motion').hidden=!fixed;
   $('moved').textContent=fmt(s.moved)+' / '+Number(s.max_move??0).toFixed(3)+' mm';
@@ -171,11 +172,42 @@ function showStats(data) {
   $('biased').textContent=fmt(s.biased_pairs)+' 个采样点';
   $('sectionRow').hidden=!verified || !('section_before' in s || 'section_after' in s);
   const percentage=n=>Number.isFinite(n)?n.toFixed(2)+'%':'未评估';
+  $('afterOnly').hidden=!afterOnly;
+  $('firstLayerRow').hidden=!afterOnly || !Number.isFinite(s.first_layer_coverage);
+  $('afterHitsRow').hidden=!afterOnly || !s.samples || s.remaining==null;
+  if (afterOnly) {
+    $('firstLayerRate').textContent=percentage(s.first_layer_coverage);
+    $('afterHits').textContent=fmt(s.samples-s.remaining)+' / '+fmt(s.samples);
+  }
   $('sectionRate').textContent=s.section_before==null && s.section_after==null ?
     '未评估':percentage(s.section_before)+' → '+percentage(s.section_after);
   $('gapRow').hidden=!verified || !('gap_risks' in s);
   $('gaps').textContent=s.gap_risks!=null?fmt(s.gap_risks)+' 个采样点':'未评估';
   $('gaps').classList.toggle('warn',s.gap_risks>0);
+  const pre=s.continuity_before,post=s.continuity_after;
+  $('splitRow').hidden=$('turnRow').hidden=!(pre&&post);
+  $('raftRow').hidden=!s.raft_lift_mm;
+  $('jumpRow').hidden=true;
+  if(s.raft_lift_mm) $('lift').textContent=Number(s.raft_lift_mm).toFixed(2)+' mm';
+  if(pre&&post) {
+    $('splits').textContent=pre.split_layers+' → '+post.split_layers+' 层';
+    $('turns').textContent=pre.return_layers+' → '+post.return_layers+' 层';
+    const z=post.first_z??pre.first_z;
+    if(z!=null && layers?.print_z?.length) {
+      $('jumpRow').hidden=false;
+      $('jumpBreak').textContent=(post.first_z!=null?'修复后':'原件')+' Z '+Number(z).toFixed(2)+' mm';
+      $('jumpBreak').onclick=()=>{
+        pathSide=post.first_z!=null?'after':'before';
+        layerIndex=1+layers.print_z.reduce((k,h,i)=>Math.abs(h-z)<Math.abs(layers.print_z[k]-z)?i:k,0);
+        view('paths');
+        const issue=layers.issues?.findIndex(e=>e.side===pathSide&&e.print_z===z&&e.kind==='split');
+        if(issue>=0) {
+          $('issueSelect').value=String(issue);
+          viewer.focusIssue(layers.issues[issue].xyz);
+        }
+      };
+    }
+  }
   $('coverage').hidden=!verified;
   if (verified) {
     const rate=s.missing ? 100*s.recovered/s.missing : 0;
@@ -249,9 +281,19 @@ async function monitor(start, fresh) {
     viewer.load(source,new Uint8Array(flags),fixed,fresh,fixedFlags?new Uint8Array(fixedFlags):null);
     job=data;
     layers=paths?.z?.length ? paths:null;
+    const jump=$('issueSelect');
+    jump.replaceChildren(new Option('定位断线或折返',''));
+    jump.disabled=!layers?.issues?.length;
+    for(const [i,e] of (layers?.issues||[]).entries()) {
+      const kind=e.kind==='split'?'断线 '+Number(e.gap).toFixed(3)+' mm':'折返';
+      jump.add(new Option((e.side==='before'?'原件':'修复后')+' · Z '+Number(e.print_z).toFixed(2)+' · '+kind,String(i)));
+    }
     if (fresh && f.repaired) {
       const explicit=project && data.params?.verify && data.params?.mode!==project.current?.mode;
       setSettings(project?{...data.params,mode:explicit?data.params.mode:'project'}:data.params||{},true);
+    } else if (fresh && !project) {
+      // A previous part's saved Arachne setting does not carry to a new STL.
+      $('mode').value='classic';
     }
     if (fresh && (data.params?.protect?.length || data.params?.force?.length)) {
       for (const i of data.params.protect||[]) viewer.marks.set(i,5);
@@ -262,6 +304,11 @@ async function monitor(start, fresh) {
     showStats(data);
     dirty=false;
     pathSide='after';
+    $('before').disabled=!layers?.before;
+    $('before').title=layers && !layers.before?'原件未生成走线':'';
+    const layerLabel=document.querySelector('label[for=layerNo]');
+    layerLabel.textContent=layers?.before?'对照层':'打印层';
+    layerLabel.title=layers?.before?'合并修复前后的打印层高度，同一编号对应相同的打印高度。':'仅显示修复件的走线。';
     layerIndex=layers?Math.ceil(layers.z.length*.5):1;
     view(fixed?'fixed':'scan');
     history.replaceState(null,'',go(project?{project:project.id,part:project.part,job:id}:{job:id}));
@@ -371,6 +418,8 @@ function setLayer(value) {
   $('prev').disabled=layerIndex<=1;
   $('next').disabled=layerIndex>=layers.z.length;
   const bed=layers.print_z?.[i];
+  const picked=layers.issues?.[$('issueSelect').value];
+  if(picked && picked.print_z!==bed) $('issueSelect').value='';
   $('z').textContent=(bed!=null ? '平台 Z ' : '模型 Z ')+Number(bed??layers.z[i]).toFixed(2)+' mm';
   $('z').title='模型 Z '+Number(layers.z[i]).toFixed(2)+' mm';
   $('before').setAttribute('aria-pressed',pathSide==='before');
@@ -384,7 +433,7 @@ function setLayer(value) {
   request(layers[pathSide].replace('{i}',String(i)),{signal},true).then(buffer=>{
     if (signal.aborted || viewer.view!=='paths') return;
     if (buffer.byteLength % 20) throw Error('走线数据不完整，请重新复切。');
-    viewer.drawLayer(new Float32Array(buffer),pathSide==='after');
+    viewer.drawLayer(new Float32Array(buffer),pathSide==='after',$('centerline').checked);
     $('hints').textContent=buffer.byteLength?'走线宽度示意　拖动平移　↑ ↓ 切层':'本层无模型挤出走线';
   }).catch(err=>{
     if (signal.aborted) return;
@@ -397,6 +446,16 @@ $('next').onclick=()=>setLayer(layerIndex+1);
 $('layer').oninput=e=>setLayer(e.target.value);
 $('layerNo').onchange=e=>setLayer(e.target.value);
 $('layerNo').onkeydown=e=>{if (e.key==='Enter') e.target.blur();};
+$('centerline').onchange=()=>setLayer(layerIndex);
+$('issueSelect').onchange=()=>{
+  const id=$('issueSelect').value;
+  if(!id){viewer.fit();return;}
+  const issue=layers.issues[Number(id)];
+  pathSide=issue.side;
+  const index=layers.print_z.reduce((k,h,i)=>Math.abs(h-issue.print_z)<Math.abs(layers.print_z[k]-issue.print_z)?i:k,0);
+  setLayer(index+1);
+  viewer.focusIssue(issue.xyz);
+};
 for (const side of ['before','after']) $(side).onclick=()=>{pathSide=side;setLayer(layerIndex);};
 
 function view(name) {

@@ -92,7 +92,7 @@ def info():
     return jsonify(bbs=available,sample=SAMPLE.is_file() or bool(demo),demo=demo,
                    regression=read(report).get('status') if report.exists() else None,
                    thin_walls=project_api.EXAMPLE.is_file(),
-                   service="mesh-rescue-v1",version="1.3")
+                   service="mesh-rescue-v1",version="1.4")
 
 
 @app.get('/regression/latest.html')
@@ -121,7 +121,7 @@ def work(folder):
         env=dict(os.environ,PYTHONIOENCODING="utf-8",PYTHONDONTWRITEBYTECODE="1",
                  OMP_NUM_THREADS="2",MKL_THREADING_LAYER="SEQUENTIAL")
         with (folder/'worker.log').open('wb') as log:
-            result=subprocess.run([sys.executable,'-B','-u',str(ROOT/'worker.py'),folder.name],
+            result=subprocess.run([sys.executable,'-B','-u','-X','utf8',str(ROOT/'worker.py'),folder.name],
                                   cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,env=env,
                                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if result.returncode and read(folder/'status.json')['status']=='running':

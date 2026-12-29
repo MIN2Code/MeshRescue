@@ -27,7 +27,7 @@ PARAMETERS_SHA='0f3f9b0a969a1863508e5537ad813f946a967cc6c7662bfe0a8f6ed8cdc38396
 # server and validation machinery are outside the repair computation.
 EXCLUDE={'server.py','project_api.py','worker.py','screen.py'}
 FIXED=(FIXTURE,MANIFEST,VERIFY,'P2S.json','requirements.txt')
-WORKER=('regression/__init__.py','regression/execute.py','regression/slicer.py')
+WORKER=('regression/__init__.py','regression/execute.py','regression/slicer.py','regression/skirt.py')
 
 
 class Busy(Exception):
@@ -125,15 +125,27 @@ def hashes(files):
     return {k:sha256(v).hexdigest() for k,v in files.items()}
 
 
+def skirt_config(name='skirt'):
+    # Private geometry is never included in a code snapshot or exposed on the web.
+    folder=ROOT/'.local-fixtures'
+    path=folder/(name+'.3mf')
+    if not (folder/'skirt.enabled').exists() and not any(folder.glob('skirt*.3mf')):
+        return None
+    if not path.is_file() or path.resolve().parent!=folder or path.stat().st_size>32_000_000:
+        return 'missing'
+    return sha256(path.read_bytes()).hexdigest()
+
+
 def test_hash():
     harness=hashes({n:source_bytes(n) for n in (*WORKER,'regression/compare.py')})
-    return fingerprint(dict(parameters=CONFIG,objects=PARTS,harness=harness))
+    return fingerprint(dict(parameters=CONFIG,objects=PARTS,harness=harness,
+                            skirt=skirt_config(),raw=skirt_config('skirt_original')))
 
 
 def make_input(source):
     files=hashes(source)
     return dict(code_hash=fingerprint(files),test_hash=test_hash(),source_files=files,
-                parameters=CONFIG,objects=PARTS,
+                parameters=CONFIG,objects=PARTS,skirt_fixture=skirt_config(),raw_fixture=skirt_config('skirt_original'),
                 environment=dict(python=platform.python_version(),slicer='Bambu Studio',
                                  slicer_version='待测',fixture_sha256=files[FIXTURE],
                                  manifest_sha256=files[MANIFEST],verify_sha256=files[VERIFY]))

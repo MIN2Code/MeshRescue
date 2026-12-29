@@ -365,6 +365,36 @@ def _reproduction(summary,bases):
     return ''.join(pieces)+'</section>'
 
 
+def _skirt(summary,key='skirt'):
+    case=summary.get(key)
+    if not case:
+        if key=='skirt_original':
+            return ''
+        note=('本轮包含本机裙摆用例，尚无有效结果。' if summary.get('skirt_fixture')
+              else '本机未配置裙摆用例，当前仅统计人工件。')
+        return '<section><h2>裙摆 · 第一盘</h2><p>'+note+'</p></section>'
+    previous,current=case['previous'],case['current']
+    def row(name,old,new,goal):
+        return (f'<tr><th>{name}</th><td>{old}</td><td>{new}</td>'
+                f'<td>{new-old:+d}</td><td>{goal}</td></tr>')
+    rows=[]
+    for zone,label in [('A','下摆中央'),('B','左上转折')]:
+        old,new=previous['zones'][zone],current['zones'][zone]
+        def passed(data):
+            return sum(x['crossings']>=2 and not x['split'] for x in data)
+        rows.append(row(label+' · 双道贯通层',passed(old),passed(new),len(new)))
+        rows.append(row(label+' · 断线层',sum(x['split'] for x in old),sum(x['split'] for x in new),0))
+    rows.append(row('右端转角 · 投影透空层',len(previous['projected']['corner']),len(current['projected']['corner']),0))
+    label='原件 · 位移上限 0.24 mm' if key=='skirt_original' else '修复 01 · 位移上限 0.18 mm'
+    post=current.get('after')
+    remaining=(f"单件扫描另有疑似断线 {_text(post['split_layers'])} 层、折返 {_text(post['return_layers'])} 层。"
+               if post else '')
+    return ('<section><h2>裙摆 · 第一盘　'+label+'　'+_badge(case['status'])+'</h2>'
+            '<p>经典墙 · A1 mini · 0.08 mm 层高 · 底筏 '+_text(current['raft'])+' mm　对照 '+_text(case['previous_id'])+'</p>'
+            '<div class="scroll"><table><thead><tr><th>局部实测</th><th>上次</th><th>本次</th><th>变化</th><th>目标</th></tr></thead>'
+            '<tbody>'+''.join(rows)+'</tbody></table></div><p class="hint">回填后整盘实切。此项只判定三个指定区域，其他位置仍需复核。'+remaining+'</p></section>')
+
+
 def render(summary:dict)->str:
     """Render a complete, offline UTF-8 report; no I/O or external resources."""
     status=_status(summary.get("status"))
@@ -383,7 +413,7 @@ def render(summary:dict)->str:
         f'<p>运行 {_text(summary.get("id"))}　{_hash(summary.get("code_hash"))}</p></div>'
         f'{_artifacts(summary,valid and status!="incompatible")}</div><div class="baselines">'
         + "".join(_ref(*b) for b in bases) + '</div>')
-    sections = [_diagnostics(summary,bases)]
+    sections = [_diagnostics(summary,bases),_skirt(summary),_skirt(summary,'skirt_original')]
     if valid:
         sections.extend((_wall_summary(bases),_metric_rows(bases)))
     if valid or status=='incompatible':

@@ -14,6 +14,13 @@ from project_mesh import checked_zip, control, xml
 # Only geometry/print options are taken from object overrides. Assembly metadata,
 # brush labels and the complete original config stay in the source package.
 LOCAL = set("""wall_generator layer_height line_width outer_wall_line_width
+raft_layers raft_contact_distance raft_expansion raft_first_layer_density raft_first_layer_expansion
+support_remove_small_overhang support_object_xy_distance support_filament support_interface_filament
+support_base_pattern support_interface_pattern support_base_pattern_spacing support_interface_spacing
+support_interface_top_layers support_interface_bottom_layers support_bottom_interface_spacing
+tree_support_branch_diameter tree_support_branch_angle tree_support_branch_distance
+seam_gap seam_slope_type seam_slope_steps seam_slope_start_height seam_slope_gap
+initial_layer_print_height bridge_flow bridge_speed support_expansion
 inner_wall_line_width initial_layer_line_width sparse_infill_density sparse_infill_pattern
 wall_loops detect_thin_wall min_bead_width min_feature_size enable_support support_type
 support_style support_threshold_angle support_on_build_plate_only support_top_z_distance
@@ -68,9 +75,29 @@ def _bed(cfg):
         return None
 
 
+def _object_fields(obj, cfg):
+    fields={}
+    for node in [obj,*obj.findall('part')]:
+        for m in node.findall('metadata'):
+            key=m.get('key','')
+            # Inherit process values only, never printer macros, scripts, paths
+            # or identifiers from imported assembly metadata.
+            if (key in LOCAL or key=='extruder' or
+                (key in cfg and key.startswith(('support_','tree_support_','raft_','seam_',
+                 'wall_','outer_wall_','inner_wall_','bridge_','overhang_','sparse_infill_',
+                 'top_shell_','bottom_shell_','top_surface_','bottom_surface_','brim_',
+                 'internal_solid_infill_','gap_infill_','ironing_','fuzzy_skin_'))
+                 and not re.search('gcode|script|file|path|command',key,re.I)
+                 and isinstance(cfg[key],str))):
+                if m.get('value') is not None:
+                    fields[key]=m.get('value')
+    return fields
+
+
 def parse(path,doc):
     cfg={}
     attrs={}
+    labels={}
     with checked_zip(path) as z:
         # Do not run or offer a one-click launch of packages carrying programs.
         for name in z.namelist():
@@ -89,15 +116,15 @@ def parse(path,doc):
             _guard(cfg)
         if doc.get('settings_path'):
             meta=xml(control(z,doc['settings_path']))
+            for plate in meta.findall('plate'):
+                for instance in plate.findall('model_instance'):
+                    data={m.get('key'):m.get('value') for m in instance.findall('metadata')}
+                    labels[data.get('object_id'),data.get('instance_id','0')]=data.get('identify_id')
             for m in meta.iter('metadata'):
                 if SCRIPTS.search(m.get('key','')) and m.get('value','').strip():
                     raise ValueError('不支持带后处理命令的对象。')
             for obj in meta.findall('object'):
-                data={node.get('key'):node.get('value') for node in obj.findall('metadata') if node.get('key')}
-                for part in obj.findall('part'):
-                    data.update({node.get('key'):node.get('value') for node in part.findall('metadata')
-                                 if node.get('key') in LOCAL or node.get('key')=='extruder'})
-                attrs[obj.get('id')]=data
+                attrs[obj.get('id')]=_object_fields(obj,cfg)
 
     bed=_bed(cfg)
     nozzles=cfg.get('nozzle_diameter',[])
@@ -111,7 +138,7 @@ def parse(path,doc):
                 and mode in ('classic','arachne') and cfg.get('printer_settings_id')
                 and cfg.get('print_settings_id') and cfg.get('curr_bed_type')
                 and isinstance(filaments,list) and 1<=len(filaments)<=32 and all(isinstance(v,str) for v in filaments))
-    note=("按工程工艺对单件复切。诊断时居中落床并关闭擦料塔，不模拟其他零件、涂色、手绘支撑或自适应层高。"
+    note=("继承对象工艺和底筏，单件优先使用盘内原位置，无法落床时居中。关闭擦料塔，不模拟其他零件、涂色、手绘支撑或自适应层高。"
           if usable else "未识别到完整的单喷嘴 Bambu 工艺，仅做几何修复。缺少喷嘴时以 0.4 mm 筛查。")
     profile=dict(printer=str(cfg.get('printer_settings_id') or '无完整打印配置')[:160],
                  nozzle=nozzle or .4,layer_height=layer or .08,mode=mode if mode in ('classic','arachne') else 'classic',
@@ -130,10 +157,12 @@ def parse(path,doc):
 
     for item in doc['objects']:
         local=attrs.get(item['build_id'],{})
+        item['identify_id']=labels.get((item['build_id'],str(item.get('instance_id','0'))))
         # Per-object value shown and used for the diagnostic. Unrecognized
         # overrides are kept in the exported original archive without guessing.
-        settings={k:v for k,v in local.items() if k in LOCAL and v is not None}
+        settings={k:v for k,v in local.items() if k!='extruder' and v is not None}
         item['overrides']=settings
+        item['raft_layers']=int(_num(settings.get('raft_layers',cfg.get('raft_layers')),0))
         item['mode']=local.get('wall_generator') or profile['mode']
         item['support']=_bool(settings.get('enable_support',cfg.get('enable_support')))
         item['layer_height']=_num(settings.get('layer_height'),profile['layer_height'])
@@ -158,13 +187,31 @@ def single(path,manifest,item):
         raise ValueError('该件没有可用工艺，请关闭复切。')
     with checked_zip(path) as z:
         cfg=json.loads(control(z,manifest['process_path']).decode('utf-8-sig'))
+        # Refresh saved projects whose manifest predates raft inheritance.
+        fields=dict(item['overrides'])
+        if manifest.get('settings_path'):
+            for obj in xml(control(z,manifest['settings_path'])).findall('object'):
+                if obj.get('id')==item.get('build_id'):
+                    fields.update(_object_fields(obj,cfg))
+                    break
+        fields.pop('extruder',None)
     cfg['post_process']=[]
     _guard(cfg)
-    cfg.update(item['overrides'])
+    cfg.update(fields)
+    _guard(cfg)
+    different=cfg.get('different_settings_to_system')
+    if different:
+        different[0]=';'.join(sorted(set(different[0].split(';'))-{''}|set(fields)))
     cfg['layer_height']=str(item['layer_height'])
     cfg['filename_format']='MeshRescue.gcode'
     for key in ['wipe_tower_x','wipe_tower_y']:
         a=cfg.get(key)
         if isinstance(a,list) and a:
             cfg[key]=[a[min(item['plate_index'],len(a)-1)]]
-    return ProjectProfile(cfg,item['extruder'])
+    placement=None
+    plate=next((p for p in manifest['plates'] if p['id']==item['plate']),{})
+    if plate.get('bed') and 'build_translation_mm' in item:
+        t=item['build_translation_mm']
+        ox,oy=plate['bed']['origin']
+        placement=(t[0]-ox,t[1]-oy,t[2])
+    return ProjectProfile(cfg,item['extruder'],placement)

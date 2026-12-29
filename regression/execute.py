@@ -76,6 +76,10 @@ def main(out):
         slicer=str(exe),slicer_version=versions.pop(),processing_seconds=processing,
         repaired_ids=list(chosen),repaired_sha256=measured['repaired_sha256'],
         warnings=before['warnings']+after['warnings']))
+    if request.get('skirt_fixture'):
+        from regression.skirt import run
+        run(out,Path('skirt.3mf'))
+        run(out,Path('skirt_original.3mf'),raw=True)
 
 
 if __name__=='__main__':

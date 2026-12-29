@@ -531,9 +531,12 @@ export class ProjectView {
     if (o.error) state.append(el('span',o.error,'part-note error'));
     if (o.stats && o.job && !active) {
       const s=o.stats;
-      let text=s.missing==null?'未复切':('缺失点 '+num(s.missing)+' → '+num(s.remaining??s.missing-s.recovered+s.lost));
+      let text=s.baseline_unavailable?'仅修复件已复切，剩余缺失 '+num(s.remaining)+' 点':
+        s.missing==null?'未复切':('缺失点 '+num(s.missing)+' → '+num(s.remaining??s.missing-s.recovered+s.lost));
       if (failed) text='上次结果 · '+text;
       state.append(el('span',text,'part-note'));
+      const c=s.continuity_after;
+      if(c) state.append(el('span','断线 '+c.split_layers+' 层 · 折返 '+c.return_layers+' 层'+(s.raft_lift_mm?' · 底筏 '+Number(s.raft_lift_mm).toFixed(2)+' mm':''),'part-note'+(c.split_layers||c.regions?' caution':'')));
       if (writable(o) && o.result_mode && o.result_mode!==o.mode) state.append(el('span','写回改用 '+modeName(o.result_mode),'part-note caution'));
       if (o.status==='done' && !writable(o) && o.stats.passes<3) state.append(el('span','可增加轮数重试','part-note caution'));
     }
@@ -644,7 +647,13 @@ export class ProjectView {
     for (const o of parts) list.append(el('li','第 '+o.plate+' 盘　'+o.name+
       (o.result_mode && o.result_mode!==o.mode?' · 墙生成器改为 '+modeName(o.result_mode):'')+
       (o.status==='error'?'（上一次成功结果）':'')));
-    body.append(list,el('p','保留原排盘与组装。诊断只针对单件，打开副本后仍须在 Bambu Studio 中重新切片整盘。','caution'));
+    const verify=el('input');
+    verify.type='checkbox'; verify.id='verifyPlates';
+    verify.disabled=!this.canVerify;
+    verify.checked=this.canVerify && $('verify').checked;
+    const label=el('label');
+    label.append(verify,' 导出后整盘复切（仅检查写回的 '+new Set(parts.map(o=>o.plate)).size+' 盘）');
+    body.append(list,label,el('p',verify.disabled?'当前工程或本机切片器不支持整盘复切。':'按原排盘逐盘切片，复核写回件的断线与折返。只生成工程副本，不发送打印。'));
     const confirm=button('生成新 3MF',async()=>{
       if (!this.ready) return;
       if (parts.some(o=>!this.edited.some(newer=>rowKey(newer)===rowKey(o) && newer.job===o.job))) {
@@ -652,7 +661,7 @@ export class ProjectView {
       }
       dismiss();
       try {
-        const result=await this.send('export',snapshot);
+        const result=await this.send('export',{...snapshot,verify_plates:verify.checked});
         this.prefs.pendingExport=result.export;
         this.persist();
       } catch (err) {this.hooks.alert(err);}
@@ -662,12 +671,23 @@ export class ProjectView {
 
   history(first=null) {
     const body=modal(first?'新工程已生成':'导出记录');
-    body.append(el('p','保留原排盘与组装。打开副本后请在 Bambu Studio 中重新切片整盘。'));
+    body.append(el('p','保留原排盘与组装。复切按写回盘检查，打印前仍请核对支撑与装配。'));
     const entries=[...this.exports].sort((a,b)=>Number(b.id===first)-Number(a.id===first)||String(b.created).localeCompare(String(a.created)));
     for (const e of entries) {
       const row=el('div',null,'export-row');
       const text=el('div',null,'line-text');
       text.append(el('strong',e.name),el('p',[stamp(e.created),(e.objects||[]).length+' 件写回'].filter(Boolean).join(' · ')));
+      const report=e.plate_review;
+      const labels={passed:'整盘复切通过',review:'已复切 · 需复核',failed:'整盘复切失败',skipped:'未整盘复切'};
+      text.append(el('strong',labels[report?.status]||labels.skipped,report?.status==='passed'?'pass':'caution'));
+      for(const p of report?.plates||[]) {
+        text.append(el('p','第 '+p.plate+' 盘 · '+labels[p.status]+(p.message?'　'+p.message:'')));
+        for(const m of p.objects||[]) {
+          text.append(el('p',m.name+'　断线 '+m.split_layers+' 层 · 折返 '+m.return_layers+' 层'+
+            (m.raft_lift_mm?' · 底筏 '+Number(m.raft_lift_mm).toFixed(2)+' mm':'')+
+            (m.first_z!=null?' · 首处 Z '+Number(m.first_z).toFixed(2)+' mm':'')));
+        }
+      }
       const a=el('a','下载 3MF');
       a.href=this.hooks.url(e.url);
       a.download='';

@@ -96,7 +96,7 @@ def child(folder,req):
     env=dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONDONTWRITEBYTECODE='1',
              OMP_NUM_THREADS='2',MKL_THREADING_LAYER='SEQUENTIAL')
     with (folder/'worker.log').open('ab') as log:
-        proc=subprocess.run([sys.executable,'-B','-u',str(ROOT/'project_work.py'),folder.name],
+        proc=subprocess.run([sys.executable,'-B','-u','-X','utf8',str(ROOT/'project_work.py'),folder.name],
                             cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,env=env,
                             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if proc.returncode:
@@ -340,7 +340,7 @@ def process(pid):
 @api.post('/<pid>/export')
 def export(pid):
     folder=location(pid)
-    data=arguments('objects','jobs')
+    data=arguments('objects','jobs','verify_plates')
     with _lock:
         st=require_ready(folder)
         rows=rows_for(st,data.get('objects'))
@@ -352,8 +352,12 @@ def export(pid):
         if 'jobs' in data and data['jobs']!=jobs:
             abort(409,description='修复结果已变化，请刷新后再导出。')
         export_id=pw.uid()
+        verify=data.get('verify_plates',bool(st['profile']['verify'] and all(
+            read(pw.get_job(job)/'status.json')['params'].get('verify') for job in jobs.values())))
+        if type(verify) is not bool or (verify and not st['profile']['verify']):
+            raise ValueError('该工程不支持整盘复切。')
         pw.save(folder,st,status='exporting',stage='等待回填副本',progress=0,error='')
-        enqueue(folder,'export',dict(export=export_id,jobs=jobs))
+        enqueue(folder,'export',dict(export=export_id,jobs=jobs,verify_plates=verify))
     return jsonify(id=pid,export=export_id),202
 
 

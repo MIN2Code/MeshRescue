@@ -14,7 +14,7 @@ from regression import versions as v
 
 
 def check():
-    def until(condition, seconds=240):
+    def until(condition, seconds=900):
         deadline=time.monotonic()+seconds
         while time.monotonic()<deadline:
             if condition():
@@ -34,6 +34,11 @@ def check():
             if src.is_file() and src.suffix in ('.py','.json','.gz'):
                 (root/'regression').mkdir(exist_ok=True)
                 shutil.copyfile(src,root/'regression'/src.name)
+        if v.skirt_config():
+            private=root/'.local-fixtures'
+            private.mkdir()
+            shutil.copyfile(ROOT/'.local-fixtures/skirt.3mf',private/'skirt.3mf')
+            shutil.copyfile(ROOT/'.local-fixtures/skirt_original.3mf',private/'skirt_original.3mf')
         # The reference is a real validated run of this same revision.
         first=v.read(v.RUNS/'latest.json')
         assert first['status']=='pass' and first['code_hash']==v.make_input(v.capture())['code_hash']

@@ -1,5 +1,6 @@
 # Local workbench state, reports and profile overrides
 /runs/
+/.local-fixtures/
 /local_sample.txt
 /demo.txt
 *.log

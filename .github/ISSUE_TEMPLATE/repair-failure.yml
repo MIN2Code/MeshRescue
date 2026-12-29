@@ -1,0 +1,76 @@
+name: 修复失败反馈
+description: 提交破面、断线、走线折返、变形、粘连、回填或复切异常
+title: "[修复失败] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢帮忙改进破面拯救器！每个案例请单独提交。**本仓库公开，文字和附件任何人都能看到。**
+        不需要提供完整模型。请优先提供失败位置的截图或自行创建的最小复现件。
+        请勿上传无权公开的商业模型、私人 3MF 工程、完整 G-code、账号、设备标识或未经检查的日志。
+  - type: dropdown
+    id: problem
+    attributes:
+      label: 遇到了什么问题？
+      multiple: true
+      options:
+        - 薄壁消失或有孔洞
+        - 路径断开或折返
+        - 表面变形或尖端鼓包
+        - 窄缝粘连或装配尺寸变化
+        - 3MF 导入、回填或整盘复切异常
+        - 切片失败、程序报错或无法启动
+        - 实物打印与预览不一致
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 软件与系统版本
+      placeholder: "例如 Mesh Rescue 1.4 免安装版，Windows 11，Bambu Studio 2.9.2"
+    validations:
+      required: true
+  - type: input
+    id: printing
+    attributes:
+      label: 打印机和切片设置
+      description: 请填机型、喷嘴、层高、墙生成器、线宽以及支撑或底筏设置。无法启动时填“不适用”。
+      placeholder: "例如 A1 mini，0.4 mm，0.08 mm，经典墙，外墙 0.43 mm，两层底筏"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现，预期和实际结果有什么区别？
+      description: 请注明 STL 或 3MF、方向与缩放、目标厚度、位移上限、保形设置、轮数和是否复切。用了保护笔刷也请说明。
+      placeholder: "例如，导入多盘 3MF，选中第一盘，修复两轮，回填后仍能看到中间裙褶漏线。"
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: 失败位置
+      description: 盘号、零件、平台 Z 或层号。能提供 XY 坐标更好。
+      placeholder: "第 1 盘，平台 Z 7.30 mm，第 87 层"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 修复前后对照、报错和可分享的样本（选填）
+      description: |
+        可拖入同一视角、同一层的截图。推荐打开“复切走线”中的“中心线”。
+        修复失败时可附脱敏的错误信息或报告片段，删除用户目录、设备标识等信息。
+        只有在有权公开的情况下，才附上可用于复现的简化 STL 或 3MF 压缩包。
+  - type: checkboxes
+    id: public
+    attributes:
+      label: 公开范围确认
+      options:
+        - label: 我知道此 Issue 对所有人公开，并已确认文字与附件可以公开分享。
+          required: true
+  - type: checkboxes
+    id: regression
+    attributes:
+      label: 回归测试授权（选填）
+      options:
+        - label: 我有权授权，并同意维护者将本帖中我提供的样本用于本项目的本地算法回归测试。

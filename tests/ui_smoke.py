@@ -43,6 +43,15 @@ def fixture(page, model):
             return r.fulfill(json={'id':'demo'})
         if path == '/api/jobs/demo':
             return r.fulfill(json=job)
+        if path == '/api/jobs/classic':
+            single=json.loads(json.dumps(job))
+            single['params']={'verify':True,'mode':'classic'}
+            single['stats'].update(baseline_unavailable=True,missing=None,recovered=None,lost=None,
+                                   samples=1600,remaining=12,first_layer_coverage=99.875)
+            single['files'].update(layers='/classic-layers')
+            return r.fulfill(json=single)
+        if path == '/classic-layers':
+            return r.fulfill(json={'z':[.2,.28,.36],'after':'/a/{i}'})
         if path == '/api/jobs/legacy':
             old=json.loads(json.dumps(job))
             old['params']={'verify':True,'mode':'classic'}
@@ -56,6 +65,8 @@ def fixture(page, model):
             job['status']='done'
             job['files'].update(repaired='/fixed.stl', layers='/layers', report='/report')
             job['stats'].update(missing=6101,recovered=4502,lost=122,moved=12490,max_move=.18,
+                                continuity_before=dict(split_layers=1,return_layers=2,first_z=.32),
+                                continuity_after=dict(split_layers=0,return_layers=1,first_z=None),
                                 passes=3,selected_pass=2,biased_pairs=1704,gap_risks=5,
                                 section_before=62.89,section_after=94.02,
                                 shape_guard=saved['shape_guard'],crease_before=2374,crease_after=0,max_bend=19.73,
@@ -72,7 +83,9 @@ def fixture(page, model):
             flags[flags==1]=3
             return r.fulfill(json={'id':'demo'})
         if path=='/layers':
-            return r.fulfill(json={'z':[0,.12,.24],'print_z':[.2,.32,.44],'before':'/b/{i}','after':'/a/{i}'})
+            return r.fulfill(json={'z':[0,.12,.24],'print_z':[.2,.32,.44],'before':'/b/{i}','after':'/a/{i}',
+                'issues':[dict(side='before',kind='split',print_z=.32,xyz=[2,67,0],gap=.045),
+                          dict(side='after',kind='return',print_z=.44,xyz=[3,68,0],gap=0)]})
         if path.startswith(('/b/','/a/')):
             return r.fulfill(body=struct.pack('<5f',-10,65,14,70,.5))
         if path=='/flags':
@@ -184,6 +197,7 @@ def check(opt):
                 print('Live scan + brush passed')
                 return
             page.locator('#target').fill('0.49')
+            expect(page.locator('#mode')).to_have_value('classic')
             expect(page.locator('#max_passes')).to_have_value('3')
             expect(page.locator('#direction')).to_have_value('auto')
             expect(page.locator('#shape_guard')).to_be_checked()
@@ -237,7 +251,7 @@ def check(opt):
         page.keyboard.press('Escape')
         if not opt.url:
             assert saved['target']==.49 and saved['force'] and not saved['protect']
-            assert saved['mode']=='arachne'
+            assert saved['mode']=='classic'
             assert saved['direction']=='auto' and saved['max_passes']==3
             assert saved['shape_guard'] is True and page.evaluate('window.guardLocked')
             expect(page.locator('#shape_guard')).to_be_enabled()
@@ -252,12 +266,24 @@ def check(opt):
         page.locator('[data-view=paths]').click()
         expect(page.locator('#compare')).to_be_hidden()
         expect(page.locator('#layerPanel')).to_be_visible()
-        page.locator('#before').click()
+        if opt.url and stats.get('baseline_unavailable'):
+            expect(page.locator('#before')).to_be_disabled()
+            expect(page.locator('#coverage')).to_be_hidden()
+            expect(page.locator('#verified')).to_have_text('仅修复件已复切')
+        else:
+            page.locator('#before').click()
         page.locator('#next').click()
         expect(page.locator('#hints')).not_to_contain_text('正在读取')
         snap('paths')
         if not opt.url:
             expect(page.locator('#z')).to_have_text('平台 Z 0.44 mm')
+            expect(page.locator('#splits')).to_have_text('1 → 0 层',timeout=2000)
+            page.locator('#issueSelect').select_option('0')
+            expect(page.locator('#z')).to_have_text('平台 Z 0.32 mm')
+            expect(page.locator('#before')).to_have_attribute('aria-pressed','true')
+            page.locator('#issueSelect').select_option('1')
+            expect(page.locator('#after')).to_have_attribute('aria-pressed','true')
+            page.locator('#centerline').check()
         page.locator('[data-view=original]').click()
         page.locator('[data-view=scan]').click()
         snap('scan2')
@@ -271,6 +297,23 @@ def check(opt):
         snap('mobile')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         if not opt.url:
+            page.goto('http://localhost:8787/?job=classic')
+            expect(page.locator('#run')).to_be_enabled()
+            expect(page.locator('#verified')).to_have_text('仅修复件已复切',timeout=1500)
+            expect(page.locator('#results')).to_contain_text('原件未生成走线')
+            expect(page.locator('#results')).to_contain_text('1,588 / 1,600')
+            expect(page.locator('#results')).to_contain_text('99.88%')
+            for row in ('coverage','gapRow','sectionRow'):
+                expect(page.locator('#'+row)).to_be_hidden()
+            page.locator('[data-view=paths]').click()
+            expect(page.locator('#before')).to_be_disabled()
+            expect(page.locator('#after')).to_have_attribute('aria-pressed','true')
+            expect(page.locator('#hints')).to_contain_text('走线宽度示意')
+            page.locator('#next').click()
+            expect(page.locator('#z')).to_have_text('模型 Z 0.36 mm')
+            expect(page.locator('#hints')).to_contain_text('走线宽度示意')
+            expect(page.locator('#notice')).to_be_hidden()
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             page.goto('http://localhost:8787/?job=legacy')
             expect(page.locator('#run')).to_be_enabled()
             expect(page.locator('#max_passes')).to_have_value('1')
@@ -282,7 +325,9 @@ def check(opt):
             expect(page.locator('#shape_guard')).to_be_checked()
             page.locator('#shape_guard').uncheck()
             expect(page.locator('#shapeHint')).to_contain_text('鼓包或起折')
+            page.locator('#mode').select_option('arachne')
             page.locator('#defaults').click()
+            expect(page.locator('#mode')).to_have_value('classic')
             expect(page.locator('#shape_guard')).to_be_checked()
             expect(page.locator('#max_passes')).to_have_value('3')
             expect(page.locator('#direction')).to_have_value('auto')

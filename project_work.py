@@ -97,7 +97,7 @@ def roster(folder, state):
             for pl in doc['plates']]
     rows=[]
     for item in doc['objects']:
-        row={k:item.get(k) for k in ('id','name','plate','faces','editable','reason','mode','verify','layer_height','support')}
+        row={k:item.get(k) for k in ('id','name','plate','faces','editable','reason','mode','verify','layer_height','support','raft_layers')}
         row.update(status='pending',analysis=None,source=None,job=None,stats=None,error='',
                    can_export=False,warnings=[])
         rows.append(row)
@@ -105,7 +105,7 @@ def roster(folder, state):
     if any(not r['editable'] for r in rows):
         notices.append('只读件会随原工程保留。')
     if profile['verify']:
-        notices.append('单件复切仅作走线比较，导出后请在 Bambu Studio 重新切整盘。')
+        notices.append('单件复切用于比较走线。导出时可按原排盘复切所有写回盘。')
     save(folder,state,objects=rows,plates=plates,profile=profile,warnings=notices,status='scanning',
          stage='开始按盘筛查',progress=0,error='')
     return doc
@@ -219,8 +219,8 @@ def one(folder,req):
     if not belongs(folder,dest.name,item['id']):
         raise ValueError('目标任务与工程不匹配。')
     profile=single(source,doc,item) if req['params']['verify'] else None
-    # Never invoke the slicer on the entire uploaded package or its post-process
-    # commands. Each controlled diagnostic contains only this one oriented mesh.
+    # This diagnostic contains only the one oriented mesh. Plate review later
+    # slices the verified output copy, with external post-processing disabled.
     report=execute(dest,src,req['params'],scan=mesh,fix=clean,profile=profile)
     report['project_context']=dict(project=folder.name,object=item['id'],plate=item['plate'],
              project_mode=item['mode'],nozzle=profile.settings['nozzle_diameter'][0] if profile else None,
@@ -257,7 +257,7 @@ def export(folder,state,req):
     save(folder,state,stage='写入新工程并回读校验',progress=40)
     output=dest/'project.3mf'
     info=project3mf.export_project(inp,replacements,output,wall_modes=modes)
-    save(folder,state,stage='核对工程结构与打印盘',progress=90)
+    save(folder,state,stage='核对工程结构与打印盘',progress=55)
     result=project3mf.inspect_project(output)
     def identity(d):
         return ([(p['id'],p['name']) for p in d['plates']],
@@ -268,15 +268,28 @@ def export(folder,state,req):
         if find(result['objects'],oid).get('wall_generator')!=mode:
             raise ValueError('对象墙设置未正确写回，停止导出。')
     digest=sha(output)
+    check=dict(status='skipped',plates=[])
+    if req.get('verify_plates'):
+        import project_profile,plate_review
+        profile=project_profile.parse(output,result)
+        if not profile['verify']:
+            raise ValueError('回填件缺少可复切工艺。')
+        def progress(pid,i,n):
+            save(folder,state,stage=f'整盘复切 · 第 {pid} 盘（{i}/{n}）',progress=60+int(38*(i-1)/n))
+        check=plate_review.review(output,dest/'review',result,info['changed_plates'],replacements,progress)
+        if sha(output)!=digest:
+            raise ValueError('复切期间工程内容发生变化。')
     dump(dest/'report.json',dict(source_sha256=doc['sha256'],sha256=digest,
-                                 objects=req['jobs'],wall_modes=modes,validation=info))
+                                 objects=req['jobs'],wall_modes=modes,validation=info,plate_review=check))
     seq=len(state['exports'])+1
     entry=dict(id=req['export'],name=Path(state['name']).stem+f'_修复_{seq:02d}.3mf',
                created=now(),url=f"/api/projects/{folder.name}/exports/{req['export']}/download",
                objects=list(replacements),jobs=req['jobs'],wall_modes=modes,
-               bytes=output.stat().st_size,sha256=digest)
+               bytes=output.stat().st_size,sha256=digest,plate_review=check)
     state['exports'].append(entry)
-    save(folder,state,status='ready',progress=100,stage='工程副本已生成',error='',running_object=None)
+    stage={'failed':'副本已保存，整盘复切失败','passed':'副本已保存，整盘复切通过',
+           'review':'副本已保存，请检查整盘提示','skipped':'工程副本已生成，未整盘复切'}[check['status']]
+    save(folder,state,status='ready',progress=100,stage=stage,error='',running_object=None)
 
 
 def worker(folder):

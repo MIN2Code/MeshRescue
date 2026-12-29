@@ -6,6 +6,7 @@ from subprocess import TimeoutExpired
 
 import numpy as np
 import bbs
+import continuity
 import geometry as geo
 from guard import guard
 from paths import Toolpath
@@ -66,7 +67,37 @@ def detailed_candidate(s,p,turn,plan,details,baseline,fix,progress):
               raised_targets=int(np.count_nonzero(boost[plan.missing])),
               rollback_zones=len(plan.gaps)+(len(plan.defects) if turn==2 else 0),
               retry_probes=int((plan.active&~plan.missing).sum()))
-    shape=ShapeGuard(s,v,bound_motion(s,cap,cross,joint,tips),lock) if joint is not None else None
+    bound=bound_motion(s,cap,cross,joint,tips) if joint is not None else cap.copy()
+    if getattr(plan,'events',None) and p['mode']=='classic' and continuity.groups(plan.events):
+        # First try a dedicated repair of repeated breaks. Subsequent passes
+        # can also address the ordinary thin-wall targets, from the same input.
+        if not hasattr(plan,'neck_delta') or turn==2:
+            travel=np.full(len(s.v),p['max_move'])
+            if joint is not None:
+                travel=np.minimum(travel,np.minimum(joint.cap,tips.cap))
+            plan.neck_delta=continuity.intervention(s,plan.events,travel,lock,
+                                                      p['layer_height'] if turn>=2 else None)
+            plan.neck_limit=travel
+        delta=plan.neck_delta
+        local=geo.length(delta)>0
+        if local.any():
+            if turn==1 and not p['force']:
+                v=s.v.copy()
+            use=local if turn==1 else geo.length(delta)>.0005
+            v[use]=s.v[use]+delta[use]
+            bound[local]=plan.neck_limit[local]
+            cap[local]=plan.neck_limit[local]
+            v[:,2]=np.clip(v[:,2],*s.bounds[:,2])
+            v=v.astype('f4').astype(float)
+            info['neck_vertices']=int(local.sum())
+    shape=ShapeGuard(s,v,bound,lock) if joint is not None else None
+    if shape is not None and info.get('neck_vertices') and turn>=2 and len(shape.h):
+        # Protect narrow hinges before the hard flip check, which otherwise
+        # freezes a whole neighborhood at the first ill-conditioned facet.
+        for _ in range(3):
+            v=shape.regularize(v,rounds=20)
+            if shape.deviations(v).max()<.34:
+                break
     v=guard(s,v,info,baseline=baseline,progress=progress,shape=shape,taper=tips)
     if shape is not None:
         info['taper']=dict(tips.stats)
@@ -118,6 +149,8 @@ def entry(candidate):
         row.update(wall=candidate.audit['wall_010_040'],gap=candidate.audit['gap_020_060'])
     if candidate.reached is not None:
         row.update({key:stats[key] for key in ('lost','recovered','remaining','remaining_area_mm2')})
+    if 'continuity_after' in r:
+        row['continuity']=r['continuity_after']
     return row
 
 
@@ -157,19 +190,31 @@ def select(s,p,workdir,source_stl,original,original_gcode,plan,sections,details,
                 history.append(entry(cand))
                 return cand,history,'未开启复切，仅执行一次几何修复'
             update('Bambu Studio 复切',51)
-            offset=original.offset_for(s.bounds)
+            offset=original.placement_for(s.bounds) if isinstance(original,Toolpath) else original.offset_for(s.bounds)
             opts={} if profile is None else dict(profile=profile,timeout=900,
                                                 nozzle=float(profile.settings['nozzle_diameter'][0]))
             cand.gcode=bbs.slice_stl(stl,d/'output',translation_mm=offset,mode=p['mode'],
                                      layer_height=p['layer_height'],**opts)
             update('检查走线、薄壁和窄缝',87)
             cand.tool=Toolpath.from_gcode(cand.gcode)
+            if isinstance(original,Toolpath) and abs(cand.tool.raft_lift-original.raft_lift)>1e-4:
+                raise ValueError('两次复切的底筏高度不一致。')
             cand.reached=cand.tool.covered(s.mid,cand.tool.offset_for(s.bounds))
             stats.update(compare(s,~plan.missing,cand.reached,p['target']))
             if sections is not None:
                 cand.hits=sections.hits(cand.tool)
                 cand.audit=sections.summary(cand.tool,cand.hits)
             cand.score=grade(stats,cand.audit)
+            if getattr(plan,'events',None) is not None:
+                from types import SimpleNamespace
+                mesh=SimpleNamespace(v=geo.load_stl(stl).reshape(-1,3).astype(float),
+                    f=np.arange(r['output_faces']*3).reshape(-1,3),bounds=s.bounds)
+                issues=continuity.detect(mesh,cand.tool)
+                old=continuity.summary(plan.events)
+                post=continuity.summary(issues)
+                r.update(continuity_after=post,continuity_points_after=issues)
+                if cand.score>=0:
+                    cand.score+=12*(old['splits']-post['splits'])+4*(old['repeated']-post['repeated'])
         except (ValueError,RuntimeError,TimeoutError,TimeoutExpired) as exc:
             if not history:
                 raise
@@ -184,7 +229,7 @@ def select(s,p,workdir,source_stl,original,original_gcode,plan,sections,details,
         if valid and cand.score>=0 and (best is None or cand.score>best.score+1e-5):
             best=cand
         plan.update(cand.reached,cand.hits)
-        if not len(plan.misses) and not len(plan.gaps) and not len(plan.defects):
+        if not len(plan.misses) and not len(plan.gaps) and not len(plan.defects) and not r.get('continuity_after',{}).get('regions'):
             reason='未发现待处理的残余或新增缺失'
             break
     if best is None:

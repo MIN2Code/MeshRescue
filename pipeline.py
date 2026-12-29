@@ -11,7 +11,7 @@ from guard import collisions
 from paths import Toolpath
 import bbs
 
-DEFAULTS = dict(mode="arachne", verify=True, layer_height=.08, target=.45,
+DEFAULTS = dict(mode="classic", verify=True, layer_height=.08, target=.45,
                 max_move=.18, protect=[], force=[], direction='auto', max_passes=3,
                 shape_guard=True)
 ROOT = Path(__file__).resolve().parent
@@ -102,10 +102,12 @@ def prepare(folder, src):
     return s
 
 
-def layer_files(folder, before, after, bounds):
-    z=sorted({round(z,5) for tool in (before,after) for z in tool.z})
+def layer_files(folder, before, after, bounds, issues=None):
+    z=sorted({round(z,5) for tool in (before,after) if tool is not None for z in tool.z})
     links={}
     for tool,tag in ((before,'before'), (after,'after')):
+        if tool is None:
+            continue
         off=tool.offset_for(bounds)
         index={round(z,5):i for i,z in enumerate(tool.z)}
         positions=[0]
@@ -116,7 +118,7 @@ def layer_files(folder, before, after, bounds):
                 positions.append(file.tell())
         dump(folder/(tag+'.idx'),positions)
         links[tag]='/api/jobs/'+folder.name+'/layer/'+tag+'/{i}'
-    dump(folder/'layers.json',dict(z=[round(h-off[2],5) for h in z],print_z=z,**links))
+    dump(folder/'layers.json',dict(z=[round(h-off[2],5) for h in z],print_z=z,issues=issues or [],**links))
 
 
 def compare(s,before,after,target):
@@ -162,9 +164,10 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
     base='/api/jobs/'+folder.name+'/'
     files=dict(original='/api/jobs/'+source.name+'/original',flags=base+'flags',
                repaired=base+'repaired',report=base+'report')
-    report=dict(algorithm="Mesh Rescue · 智能平衡",version="1.3",coordinates="mm",params=p,
+    report=dict(algorithm="Mesh Rescue · 智能平衡",version="1.4",coordinates="mm",params=p,
                 input_bounds=s.bounds.tolist(),reference=source.name)
-    before=orig=sections=details=None
+    before=orig=sections=details=contact=None
+    proposal=p
     missing=np.ones(len(s.src),bool)
     def progress(msg,i):
         phase(folder,msg,i)
@@ -174,8 +177,21 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
         opts={}
         if profile is not None:
             opts=dict(profile=profile,nozzle=float(profile.settings['nozzle_diameter'][0]),
-                      translation_mm=profile.placement,timeout=900)
-        orig=reference or bbs.slice_stl(source_stl,folder/'base',mode=p['mode'],layer_height=p['layer_height'],**opts)
+                      timeout=900)
+        try:
+            orig=reference or bbs.slice_stl(source_stl,folder/'base',mode=p['mode'],layer_height=p['layer_height'],**opts)
+        except bbs.SliceError as exc:
+            if exc.code != -100 or p['mode'] != 'classic':
+                raise
+            import first_layer
+            contact=first_layer.diagnose(s,folder/'base',p)
+            if contact is None:
+                raise
+            progress('原件首层过薄，定位与底面相连的薄壁',15)
+            proposal=dict(p,target=contact.goal)
+            missing=contact.active
+            report.update(translation=contact.translation,tolerance_mm=.04)
+    if orig is not None:
         progress("定位薄壁截面内未覆盖的中点",15)
         before=Toolpath.from_gcode(orig)
         offset=before.offset_for(s.bounds)
@@ -191,7 +207,18 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
                 warnings.append('未获得可用薄壁或窄缝截面，请手动核对。')
         else:
             warnings.append('大模型已跳过额外的逐层窄缝检查。')
-    plan=Feedback(s,missing,sections,p['target'],p['max_move'])
+    plan=Feedback(s,missing,sections,proposal['target'],p['max_move'])
+    plan.events=None
+    if before is not None:
+        report['raft_lift_mm']=before.raft_lift
+        if len(s.f)*len(before.z)<=650_000_000:
+            import continuity
+            progress('核对外墙连通性与折返',20)
+            plan.events=continuity.detect(s,before)
+            report['continuity_before']=continuity.summary(plan.events)
+            report['continuity_points_before']=plan.events
+        else:
+            warnings.append('超大模型已跳过外墙连通及折返检查。')
     plan.joint=plan.tips=None
     if p['shape_guard']:
         import join_guard,taper
@@ -212,8 +239,14 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
     # Only the selected, measured candidate is published. TemporaryDirectory
     # owns its own per-run files; old jobs and the original are never removed.
     with TemporaryDirectory(prefix='trials-',dir=folder) as temp:
-        chosen,history,stop=select(s,p,Path(temp),source_stl,before,orig,plan,sections,
+        chosen,history,stop=select(s,proposal,Path(temp),source_stl,before,orig,plan,sections,
                                    details,baseline,fix,progress,compare,profile=profile)
+        if contact is not None:
+            progress('按原经典墙设置复切，检查首层走线',84)
+            first_layer.verify(contact,chosen,s,p,opts)
+            stop='原件未生成走线，已完成一次底部增厚并通过经典墙复切。'
+            warnings.append(f'原件首层过薄，底部以 {contact.goal:.2f} mm 为目标增厚。仅修复件有走线，无法计算恢复率。')
+            warnings.append('经典墙在薄壁处可能有相邻走线重叠，请预览首层并检查实际挤出。')
         progress('保存选中轮次的模型和走线',95)
         shutil.copyfile(chosen.stl,folder/'Rescued.stl')
         stats.update(chosen.stats,passes=len(history),selected_pass=chosen.turn,
@@ -229,16 +262,23 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
             warnings.append(f"尚有 {report['boundary_edges']} 条开放边、{report['multi_edges']} 条多面共边。")
         flags=s.flags(limit=p['target'])
         flags[np.any(chosen.motion[s.f]>0,axis=1)]=4
-        if before is not None:
+        if chosen.tool is not None:
             publish_slice(chosen,folder)
             report.update(after=stats_for(chosen.gcode))
+            if plan.events is not None:
+                post=chosen.report.get('continuity_after',report['continuity_before'])
+                stats.update(continuity_before=report['continuity_before'],continuity_after=post,
+                             raft_lift_mm=chosen.tool.raft_lift)
+                if post['splits'] or post['regions']:
+                    warnings.append(f"复切仍有 {post['split_layers']} 层疑似断线、{post['return_layers']} 层折返，建议查看走线。")
             if report['after']['warning']:
                 warnings.append('切片器有警告，请检查悬空和支撑。' if "floating" in report['after']['warning'] else '切片器有警告，详见报告。')
             reached=chosen.reached
             scope=s.width<p['target']
-            flags[s.src[scope & ~reached]]=2
-            flags[s.src[scope & ~reached & ~missing]]=7
-            flags[s.src[scope & reached & missing]]=3
+            if before is not None:
+                flags[s.src[scope & ~reached]]=2
+                flags[s.src[scope & ~reached & ~missing]]=7
+                flags[s.src[scope & reached & missing]]=3
             if chosen.audit:
                 add_audit(report,warnings,chosen.audit)
                 q=chosen.audit['wall_010_040']
@@ -247,13 +287,21 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
                                  section_after=100*q['after_hits']/q['count'])
                 if chosen.audit['gap_020_060']['count']:
                     stats['gap_risks']=chosen.audit['gap_020_060']['gained']
-            layer_files(folder,before,chosen.tool,s.bounds)
+            points=[]
+            if plan.events is not None:
+                for side,events in [('after',chosen.report.get('continuity_points_after',plan.events)),
+                                    ('before',plan.events)]:
+                    for e in events[:600]:
+                        points.append(dict(side=side,**e))
+            layer_files(folder,before,chosen.tool,s.bounds,points)
             files.update(project=base+'project',layers=base+'layers')
         else:
             warnings.append('仅几何增厚，尚未验证切片走线。')
         if not stats['moved'] and chosen.turn:
             warnings.append('未移动顶点，请检查目标厚度和笔刷范围。')
         flags.tofile(folder/'flags.bin')
+        if contact is not None:
+            flags[s.src[scope & ~reached]]=2
         info=report.get('topology',{})
         updated=np.delete(flags[good],np.asarray(info.get('removed_indices',[]),int)) if chosen.turn else flags
         updated=np.r_[updated,np.full(info.get('added_faces',0),4,np.uint8)]
