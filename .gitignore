@@ -11,7 +11,15 @@
 *.pem
 *.key
 
-# User models, slicer output and screenshots. Keep only the synthetic fixtures.
+# Local development, validation and portable packaging
+/tests/
+/regression/
+/examples/
+/RunRegression.bat
+/screen.py
+/windows/
+
+# Models and slicer output
 *.stl
 *.obj
 *.3mf
@@ -25,11 +33,6 @@
 *.rar
 *.npz
 *.npy
-/tests/*.png
-!/examples/thin_walls/ThinWalls.3mf
-!/examples/thin_walls/ThinWalls_Repaired.3mf
-!/examples/thin_walls/baseline/plate1/plate_1.gcode
-!/examples/thin_walls/baseline/plate2/plate_2.gcode
 
 # Local notes and agent instructions
 *.md

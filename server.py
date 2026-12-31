@@ -16,13 +16,18 @@ from werkzeug.exceptions import HTTPException
 from pipeline import VERSION, ROOT, JOBS, SAMPLE, start, read, dump, phase, parameters
 import bbs
 import project_api
-from regression import watch
 
 app=Flask(__name__,static_folder=str(ROOT/'ui'), static_url_path='')
 app.config.update(MAX_CONTENT_LENGTH=2*1024**3, SEND_FILE_MAX_AGE_DEFAULT=0)
 queue=ThreadPoolExecutor(max_workers=1)
 project_api.queue=queue
 app.register_blueprint(project_api.api)
+# The public workbench starts without the optional local test suite.
+dashboard=None
+if (ROOT/'regression'/'dashboard.py').is_file():
+    from regression import dashboard
+    app.register_blueprint(dashboard.api)
+
 routes={'original':'original.stl','repaired':'Rescued.stl','flags':'flags.bin',
         'repaired_flags':'repaired_flags.bin','initial':'initial.bin','project':'output/project.3mf',
         'report':'report.json','layers':'layers.json'}
@@ -88,32 +93,10 @@ def info():
         candidate=(JOBS/'demo.txt').read_text(encoding='utf8').strip()
         if re.fullmatch('[a-z0-9_-]{1,48}',candidate) and (JOBS/candidate/'report.json').is_file():
             demo=candidate
-    report=ROOT/'runs'/'regression'/'latest.json'
     return jsonify(bbs=available,sample=SAMPLE.is_file() or bool(demo),demo=demo,
-                   regression=read(report).get('status') if report.exists() else None,
+                   regression=dashboard.status() if dashboard else None,
                    thin_walls=project_api.EXAMPLE.is_file(),
                    service="mesh-rescue-v1",version=VERSION)
-
-
-@app.get('/regression/latest.html')
-@app.get('/regression/<run_id>/<filename>')
-def regression_report(run_id=None,filename='latest.html'):
-    # No web endpoint can start a test, execute a source snapshot or fetch
-    # files other than the report and its advertised, fixed-name artefacts.
-    base=ROOT/'runs'/'regression'
-    if run_id is not None:
-        if not re.fullmatch(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{10}-[0-9a-f]{5}',run_id):
-            abort(404)
-        if filename not in ('report.html','summary.json','repaired.3mf','measurements.json'):
-            abort(404)
-        base=base/run_id
-    file=base/filename
-    if not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(ROOT/'runs'/'regression'):
-        abort(404)
-    response=send_file(file,as_attachment=not filename.endswith('.html'))
-    response.headers['Cache-Control']='no-store'
-    response.headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"
-    return response
 
 
 def work(folder):
@@ -238,7 +221,8 @@ def layer(j,side,i):
 
 if __name__=='__main__':
     from werkzeug.serving import make_server
-    watch.ensure_watcher()
+    if dashboard:
+        dashboard.ensure_watcher()
     port=int(os.environ.get("MESH_RESCUE_PORT","8773"))
     if port and '--no-browser' not in sys.argv:
         url=f"http://127.0.0.1:{port}/"

@@ -1,10 +1,5 @@
-# Python and the pinned test harness must retain their original LF bytes.
 * text=auto eol=lf
 *.py text eol=lf
 *.bat text eol=crlf
-# V1.3 checksums cover the raw JSON and fixture bytes, including line endings.
 *.json -text
-*.gcode -text
-*.3mf binary
-*.gz binary
 *.png binary
