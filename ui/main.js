@@ -31,14 +31,14 @@ for (const el of document.querySelectorAll('[data-icon]')) {
 }
 
 let viewer, info={}, job, project, layers, running=false, dirty=false, layerIndex=1, pathSide='after', layerRequest;
-let passLimit=3;
+let passLimit=3, scope='all';
 const directionHints={
   auto:'尽量避开细节和窄缝。保护笔刷优先。',
   symmetric:'尽量向两侧均分。保护笔刷优先。',
   inner:'按可见性推测内侧。保护笔刷优先。'
 };
 const nums= ['target','max_move'];
-const settings= [...nums,'targetRange','max_moveRange','direction','shape_guard','verify','mode','layer_height','max_passes','defaults'];
+const settings= [...nums,'targetRange','max_moveRange','direction','shape_guard','verify','mode','layer_height','max_passes','defaults','scopeAll','scopeSelected'];
 const buttons= [...$('views').children];
 const fmt = n=>n==null?'—':Number(n).toLocaleString('zh-CN');
 const wait = ms=>new Promise(r=>setTimeout(r,ms));
@@ -74,6 +74,23 @@ function rangeFill(input) {
   input.style.setProperty('--pct', Math.min(100,Math.max(0,pct))+'%');
 }
 
+function syncSingleRun(unavailable=false,waiting=false) {
+  const local=scope==='selected', count=viewer?.forceCount||0;
+  $('scopeBox').hidden=!job;
+  $('scopeBox').classList.toggle('is-local',local);
+  $('addOpposite').hidden=!local;
+  $('scopeSelected').setAttribute('aria-pressed',local);
+  $('scopeAll').setAttribute('aria-pressed',!local);
+  $('scopeHint').hidden=!local&&!count;
+  $('scopeHint').textContent=local ?
+    (count?'已选 '+fmt(count)+' 面，只移动选区内部顶点。':'用紫色「修复」笔刷涂选要修的部位。')+
+    '可补选薄壁背面，边界和蓝色保护区不动。':
+    '紫色区域优先，其他薄壁也会自动修复。';
+  $('run').disabled=running || unavailable || !job || (local&&!count);
+  const label=local?'修复选定区域':project?'修复此件':'一键修复';
+  $('run').querySelector('span').textContent=running?'处理中…':waiting?'等待工程空闲':
+    label+($('verify').checked?'并复切':'');
+}
 function configure() {
   const verify=$('verify').checked;
   $('slicer').disabled=!verify;
@@ -85,12 +102,12 @@ function configure() {
   $('conditions').textContent=verify ?
     'P2S · 0.4 mm 喷嘴 · PLA Basic。原始方向，100% 落床，无支撑。旋转视图不改变切片方向。实打前请检查悬空和装配间隙。' :
     (info.bbs===false ? '未检测到 Bambu Studio。' : '')+'仅做一轮几何增厚。导出后请在 Bambu Studio 复切。';
-  $('run').querySelector('span').textContent=running?'处理中…':verify?'一键修复并复切':'一键修复';
   $('pending').hidden = !dirty || !job?.files?.repaired;
   $('save').disabled=running || !job?.files?.repaired || dirty;
   $('save').title=dirty && job?.files?.repaired ? '参数或标记已更改，请先重新修复' : '';
   if (dirty) closeDownloads();
-  project?.syncControls();
+  if (project) project.syncControls();
+  else syncSingleRun();
 }
 function change() {
   dirty=true;
@@ -98,6 +115,7 @@ function change() {
   configure();
 }
 function setSettings(params={}, restored=false) {
+  scope=params.scope==='selected'?'selected':'all';
   $('verify').checked = info.bbs!==false && (params.verify??true);
   $('shape_guard').checked=params.shape_guard!==false;
   $('mode').value=project ? (['classic','arachne'].includes(params.mode)?params.mode:'project') : params.mode==='arachne'?'arachne':'classic';
@@ -120,7 +138,16 @@ for (const id of nums) {
 }
 for (const id of ['mode','layer_height','verify','direction','shape_guard']) $(id).onchange=change;
 $('max_passes').onchange=()=>{passLimit=Number($('max_passes').value);change();};
-$('defaults').onclick=()=>{setSettings();change();};
+$('defaults').onclick=()=>{setSettings({scope});change();};
+function setScope(value) {
+  if (!job || running || project?.board) return;
+  const changed=scope!==value;
+  scope=value;
+  if (value==='selected' || viewer.mode==='force') tool('force');
+  if (changed) change();
+}
+$('scopeAll').onclick=()=>setScope('all');
+$('scopeSelected').onclick=()=>setScope('selected');
 $('radius').oninput=()=>{rangeFill($('radius'));$('radiusLabel').textContent=$('radius').value+' px';};
 $('radius').oninput();
 
@@ -209,14 +236,20 @@ function showStats(data) {
     }
   }
   $('coverage').hidden=!verified;
+  const selected=s.selection;
+  $('selectionResult').hidden=!selected;
+  if (selected) $('selectionResult').textContent='选区 '+fmt(selected.faces)+' 面 · 实际变动 '+fmt(selected.changed_faces)+' 面';
+  $('rateTitle').textContent=selected?'选区缺失采样点恢复率':'原缺失采样点恢复率';
   if (verified) {
-    const rate=s.missing ? 100*s.recovered/s.missing : 0;
-    $('rate').textContent=s.missing ? rate.toFixed(1)+'%' : '无原缺失点';
+    const sample=selected??s;
+    const rate=sample.missing ? 100*sample.recovered/sample.missing : 0;
+    $('rate').textContent=sample.missing ? rate.toFixed(1)+'%' : '无原缺失点';
     $('coverage').querySelector('.meter div').style.width=rate+'%';
-    for (const key of ['missing','recovered','lost']) $(key).textContent=fmt(s[key]);
-    $('lost').classList.toggle('warn',s.lost>0);
+    for (const key of ['missing','recovered','lost']) $(key).textContent=fmt(sample[key]);
+    $('lost').classList.toggle('warn',sample.lost>0);
     const remaining = s.remaining ?? s.missing-s.recovered+s.lost;
-    $('net').textContent=kept?'保留原件，缺失点数不变。':'修复后仍有 '+fmt(remaining)+' 个缺失点（含新增）';
+    $('net').textContent=selected?'选区剩余 '+fmt(selected.remaining)+' 个缺失点，整件剩余 '+fmt(remaining)+' 个（含新增）。下方指标为整件统计。':
+      kept?'保留原件，缺失点数不变。':'修复后仍有 '+fmt(remaining)+' 个缺失点（含新增）';
   }
   const warnings=$('warnings');
   warnings.replaceChildren();
@@ -294,10 +327,11 @@ async function monitor(start, fresh) {
     } else if (fresh && !project) {
       // A previous part's saved Arachne setting does not carry to a new STL.
       $('mode').value='classic';
+      scope='all';
     }
     if (fresh && (data.params?.protect?.length || data.params?.force?.length)) {
-      for (const i of data.params.protect||[]) viewer.marks.set(i,5);
       for (const i of data.params.force||[]) viewer.marks.set(i,6);
+      for (const i of data.params.protect||[]) viewer.marks.set(i,5);
       viewer.updateCounts();
     }
     $('intro').hidden=true;
@@ -358,7 +392,11 @@ function run() {
   for (const id of nums) if (!$(id).reportValidity()) return;
   const params=parameters();
   if (project?.board) return project.runBatch(params);
-  const config={...params,...viewer.selection()};
+  const config={...params,...viewer.selection(),scope};
+  if (scope==='selected' && !config.force.length) {
+    tool('force');
+    return alertUser('请先用紫色修复笔刷涂选区域。');
+  }
   if (project) return monitor(()=>project.runSingle(config),false);
   config.layer_height=parseFloat($('layer_height').value);
   monitor(()=>request('/api/jobs/'+encodeURIComponent(job.id)+'/run',{
@@ -519,7 +557,8 @@ function tool(mode) {
   if (mode!=='orbit' && viewer.view!=='scan') view('scan');
   viewer.setMode(mode);
   $('hints').textContent=mode==='orbit'?'左键旋转　右键平移　滚轮缩放':
-    mode==='force'?'优先增厚选中的薄壁　V 旋转':'只标记可见面　V 旋转';
+    mode==='force'?(scope==='selected'?'仅修复紫色选区　V 旋转':'优先增厚选中的薄壁　V 旋转'):
+    mode==='protect'?'蓝色保护优先，先擦除再改选　V 旋转':'只擦除可见面　V 旋转';
 }
 for (const b of $('modes').children) b.onclick=()=>tool(b.dataset.mode);
 $('fit').onclick=()=>viewer.fit();
@@ -527,6 +566,23 @@ $('spots').onclick=()=>viewer.toggleSpots();
 $('grid').onclick=()=>viewer.toggleGrid();
 $('undo').onclick=()=>viewer.undo();
 $('clear').onclick=()=>viewer.clear();
+$('addOpposite').onclick=async()=>{
+  if (running || !job || scope!=='selected' || !$('target').reportValidity()) return;
+  const marks=viewer.selection();
+  if (!marks.force.length) return;
+  lock(true);
+  progress('查找薄壁背面');
+  try {
+    const bytes=await request('/api/jobs/'+encodeURIComponent(job.id)+'/opposite',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...marks,target:$('target').valueAsNumber})
+    },true);
+    if (!viewer.addOpposite(new Uint32Array(bytes))) {
+      alertUser('没有可补选的背面。仅匹配小于目标厚度、未被保护的薄壁。');
+    }
+  } catch (e) {alertUser(e);}
+  finally {lock(false);tool('force');}
+};
 document.addEventListener('keydown',e=>{
   if (e.key==='Escape') {
     endPeek();
@@ -600,7 +656,7 @@ async function boot() {
     id,part,job:jobQuery,bbs:info.bbs,request,url,alert:alertUser,
     locked:()=>running,dirty:()=>dirty,loaded:()=>job?.id,
     defaults:params=>setSettings(params||{}),
-    configure,detail:jobId=>monitor(()=>({id:jobId}),true)
+    configure,syncSingleRun,detail:jobId=>monitor(()=>({id:jobId}),true)
   });
   setSettings();
   lock(false);

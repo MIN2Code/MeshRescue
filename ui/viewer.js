@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
+import { BrushSurface } from './brush.js';
 
 const $ = id => document.getElementById(id);
 const colors = ['#d9dddf', '#ff861d', '#ee3138', '#00b671', '#8ab3ca', '#1867fe', '#ab39ed','#ad0062'];
@@ -501,6 +502,7 @@ export class Viewer {
     const pick = new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,toneMapped:false}));
     const pixels = new Uint8Array(w*h*4);
     try {
+      this.camera.updateMatrixWorld();
       this.renderer.setRenderTarget(target);
       this.renderer.render(pick,this.camera);
       this.renderer.readRenderTargetPixels(target,0,0,w,h,pixels);
@@ -511,7 +513,8 @@ export class Viewer {
       g.deleteAttribute('position');
       dispose(pick);
     }
-    this.pickCache = {pixels,w,h};
+    const surface=new BrushSurface(this.model.geometry.attributes.position.array,this.camera,this.center,w,h);
+    this.pickCache = {pixels,w,h,surface};
     return this.pickCache;
   }
 
@@ -536,15 +539,15 @@ export class Viewer {
     const move = e => {
       if (this.mode==='orbit') return;
       const box = c.getBoundingClientRect();
-      const x = e.clientX - box.left, y=e.clientY - box.top;
+      const x = (e.clientX - box.left)*this.host.clientWidth/box.width;
+      const y = (e.clientY - box.top)*this.host.clientHeight/box.height;
       const r = +$('radius').value;
       const brush = $('brush');
       brush.hidden=false;
       Object.assign(brush.style,{left:x+'px',top:y+'px',width:2*r+'px',height:2*r+'px'});
       if (!this.stroke || e.pointerId !== this.stroke.id) return;
       const start = this.stroke.last || {x,y};
-      const steps = Math.max(1,Math.ceil(Math.hypot(x-start.x,y-start.y)/(.65*r)));
-      for (let step=1;step<=steps;step++) this.applyBrush(start.x+(x-start.x)*step/steps,start.y+(y-start.y)*step/steps,r);
+      this.applyBrush(start.x,start.y,x,y,r);
       this.stroke.last={x,y};
       this.updateCounts();
     };
@@ -558,28 +561,46 @@ export class Viewer {
     c.addEventListener('pointermove',move);
     c.addEventListener('pointerleave',()=>{ $('brush').hidden=true; });
     for (const event of ['pointerup','pointercancel','lostpointercapture']) {
-      c.addEventListener(event,e=>{if(e.pointerId===this.stroke?.id) this.finishStroke();});
+      c.addEventListener(event,e=>{
+        if(e.pointerId!==this.stroke?.id) return;
+        if (event==='pointerup') move(e);
+        this.finishStroke();
+      });
     }
   }
 
-  applyBrush(x,y,r) {
-    const {pixels,w,h}=this.pickMap();
+  applyBrush(x,y,endX,endY,r) {
+    const {pixels,w,h,surface}=this.pickMap();
     const val = this.mode==='protect'?5:this.mode==='force'?6:0;
     const attr = this.model.geometry.attributes.color;
     const changes = this.stroke.changes;
-    for (let j=Math.max(0,Math.floor(y-r));j<Math.min(y+r,h);j++) {
-      for (let i=Math.max(0,Math.floor(x-r));i<Math.min(x+r,w);i++) {
-        if ((i-x)**2+(j-y)**2>r*r) continue;
+    const before=changes.size;
+    const needed=face=>{
+      const old=this.marks.get(face)||0;
+      return old!==val && !(val===6 && old===5);
+    };
+    const mark=face=>{
+      changes.set(face,this.marks.get(face)||0);
+      if (val) this.marks.set(face,val); else this.marks.delete(face);
+      attr.array.set(palette[this.colorFor(face)] || palette[0],9*face);
+    };
+    const dx=endX-x,dy=endY-y,len2=dx*dx+dy*dy;
+    const inside=(u,v)=>{
+      const s=len2 ? Math.min(1,Math.max(0,((u-x)*dx+(v-y)*dy)/len2)) : 0;
+      return (u-x-s*dx)**2+(v-y-s*dy)**2<=r*r;
+    };
+    const left=Math.max(0,Math.floor(Math.min(x,endX)-r)),right=Math.min(w,Math.ceil(Math.max(x,endX)+r));
+    const top=Math.max(0,Math.floor(Math.min(y,endY)-r)),bottom=Math.min(h,Math.ceil(Math.max(y,endY)+r));
+    for (let j=top;j<bottom;j++) {
+      for (let i=left;i<right;i++) {
+        if (!inside(i+.5,j+.5)) continue;
         const p=4*((h-1-j)*w+i);
         const face=(pixels[p]|(pixels[p+1]<<8)|(pixels[p+2]<<16))-1;
-        if (face<0 || face>=this.flags.length || changes.has(face)) continue;
-        const old=this.marks.get(face) || 0;
-        if (old===val) continue;
-        changes.set(face,old);
-        if (val) this.marks.set(face,val); else this.marks.delete(face);
-        attr.array.set(palette[this.colorFor(face)] || palette[0],9*face);
+        if (face>=0 && face<this.flags.length && needed(face)) mark(face);
       }
     }
+    surface.visit(left,top,right,bottom,inside,needed,mark);
+    if (changes.size===before) return;
     attr.needsUpdate=true;
     this.render();
   }
@@ -625,6 +646,20 @@ export class Viewer {
     this.changed();
   }
 
+  addOpposite(ids) {
+    const changes=new Map();
+    for (const id of ids) {
+      if (id>=this.flags.length) throw Error('补选结果与当前模型不匹配。');
+      if (!this.marks.has(id)) changes.set(id,0);
+    }
+    if (!changes.size) return false;
+    for (const id of changes.keys()) this.marks.set(id,6);
+    this.history.push(changes);
+    this.trimHistory();
+    this.changed();
+    return true;
+  }
+
   changed() {
     this.paintColors();
     this.updateCounts();
@@ -636,6 +671,8 @@ export class Viewer {
     for (const v of this.marks.values()) if (v===5) protect++;
     $('countProtect').textContent=protect.toLocaleString();
     $('countForce').textContent=(this.marks.size-protect).toLocaleString();
+    this.forceCount=this.marks.size-protect;
+    $('addOpposite').disabled=!this.forceCount;
     $('undo').disabled=!this.history.length;
     $('clear').disabled=!this.marks.size;
   }

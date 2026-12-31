@@ -186,6 +186,37 @@ def process(j):
     return enqueue(folder,dict(source=source.name,params=params))
 
 
+@app.post('/api/jobs/<j>/opposite')
+def opposite(j):
+    """Preview a single hop across measured thin walls, never a screen-space through brush."""
+    import numpy as np
+    state=read(locate(j)/'status.json')
+    if state['status'] not in ('ready','done'):
+        return jsonify(error='请等检测完成再补选。'),409
+    source=locate(state.get('source',j))
+    data=request.get_json()
+    if not isinstance(data,dict) or data.keys()-{'target','force','protect'}:
+        return jsonify(error='补选参数无效。'),400
+    count=state['stats']['faces']
+    try:
+        p=parameters(dict(data,scope='selected'),count)
+    except ValueError as exc:
+        return jsonify(error=str(exc)),400
+    if not (source/'scan.npz').is_file():
+        return jsonify(error='未找到原件检测记录，请重新载入。'),409
+    with np.load(source/'scan.npz',allow_pickle=False) as scan:
+        a,b,width=scan['src'],scan['dst'],scan['width']
+    selected=np.zeros(count,bool)
+    selected[p['force']]=True
+    pairs=(width<p['target']) & (selected[a] | selected[b])
+    extra=np.zeros(count,bool)
+    extra[a[pairs]]=True
+    extra[b[pairs]]=True
+    extra[selected]=False
+    extra[p['protect']]=False
+    return Response(np.flatnonzero(extra).astype('<u4').tobytes(),mimetype='application/octet-stream')
+
+
 @app.get('/api/jobs/<j>/<key>')
 def artifact(j,key):
     if key not in routes:

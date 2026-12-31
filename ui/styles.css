@@ -67,7 +67,9 @@ nav button[aria-pressed=true],#modes button[aria-pressed=true],.switch button[ar
 #brushSettings label,.counts{display:flex;justify-content:space-between}
 #brushSettings input{margin-top:9px}
 #brushSettings button{font-size:12px;min-height:30px;padding:4px 7px;flex:1}
-.counts{margin:10px 0}
+#addOpposite{width:100%;color:#7439af;background:#faf7ff;border-color:#decdf5;margin-bottom:8px}
+#addOpposite:hover:enabled{background:#f0eafa}
+.counts{flex-wrap:wrap;gap:4px;margin:10px 0}
 .protect{color:var(--protect)}
 .force{color:var(--force)}
 #brush{position:absolute;border-radius:50%;pointer-events:none;border:1.7px solid currentColor;background:color-mix(in srgb,currentColor,transparent 82%);transform:translate(-50%,-50%);box-shadow:0 0 0 1px #ffffffb0}
@@ -174,6 +176,16 @@ select{min-width:130px;padding:4px 8px;min-height:32px;font-weight:400}
 #conditions{margin-top:15px}
 .runbox{padding:16px 22px 20px;border-top:1px solid var(--line)}
 #pending{margin:0 0 10px}
+#scopeBox{margin-bottom:11px}
+.scopeRow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#scopeLabel{font-weight:500;font-size:13px}
+#scopeBox .switch{margin:0;display:flex;align-items:center;gap:1px}
+#scopeBox button{min-height:30px;padding:4px 12px;font-size:13px}
+#scopeBox button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #18394520}
+#scopeSelected[aria-pressed=true],#scopeBox.is-local #scopeHint,#selectionResult{color:#7439af}
+#scopeHint{margin-top:7px;line-height:1.55}
+#selectionResult{margin:7px 0 4px;font-weight:500}
+.scopeRow button#scopeSelected:before{content:"";background:var(--force);width:7px;height:7px;border-radius:50%}
 #run{width:100%;height:42px}
 @media(max-height:1240px){
   header{height:55px}
@@ -232,7 +244,6 @@ select{min-width:130px;padding:4px 8px;min-height:32px;font-weight:400}
   nav button{padding-inline:clamp(3px,1.65vw,8px);font-size:clamp(11px,3.15vw,12px)}
   #modes button{width:37px;height:43px;font-size:10px}
   #modes i svg{width:16px;height:16px}
-  #brushSettings{left:56px;width:172px}
   #legend{bottom:34px;max-width:72%;padding:6px;gap:6px}
   #legend span{font-size:11px}
   #scale{right:6px;bottom:36px}
@@ -247,5 +258,19 @@ select{min-width:130px;padding:4px 8px;min-height:32px;font-weight:400}
   #layerNo{width:45px}
   .runbox{position:sticky;background:white;bottom:0}
 }
+@media(max-width:1000px){
+  #tools{right:8px;bottom:41px;pointer-events:none}
+  #modes,#brushSettings{pointer-events:auto}
+  #brushSettings:not([hidden]){
+    display:grid;left:0;top:auto;bottom:0;width:min(100%,475px);padding:9px 11px;
+    grid-template-columns:1fr 1.1fr;gap:3px 12px;align-items:center
+  }
+  #brushSettings input{margin:0;grid-column:1}
+  #brushSettings .counts{grid-area:1/2/3/3;margin:0;justify-content:space-evenly}
+  #brushSettings .row{grid-column:2}
+  #addOpposite{margin:0}
+  #tools:has(#brushSettings:not([hidden])) ~ :is(#legend,#scale){display:none}
+}
+@media(max-width:690px){#tools{bottom:32px}}
 @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 

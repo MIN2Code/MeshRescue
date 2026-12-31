@@ -533,6 +533,8 @@ export class ProjectView {
       const s=o.stats;
       let text=s.baseline_unavailable?'仅修复件已复切，剩余缺失 '+num(s.remaining)+' 点':
         s.missing==null?'未复切':('缺失点 '+num(s.missing)+' → '+num(s.remaining??s.missing-s.recovered+s.lost));
+      if (s.selection) text=s.selection.missing==null?'仅选区 · '+text:
+        '选区缺失点 '+num(s.selection.missing)+' → '+num(s.selection.remaining);
       if (failed) text='上次结果 · '+text;
       state.append(el('span',text,'part-note'));
       const c=s.continuity_after;
@@ -599,8 +601,7 @@ export class ProjectView {
         $('partHint').hidden=!inactive;
         $('partHint').textContent=inactive?(this.current?.stats?.passes<3?'没有可写回的改变，可增加修复轮数后重试。':'已保留原件，请调整参数或笔刷后重试。'):'';
       }
-      $('run').disabled=busy || stale || !this.current?.editable || !old;
-      $('run').querySelector('span').textContent=locked?'处理中…':!this.ready?'等待工程空闲':verify?'修复此件并复切':'修复此件';
+      this.hooks.syncSingleRun(busy || stale || !this.current?.editable || !old,!this.ready);
       $('writeOne').hidden=!this.current || !writable(this.current) || this.hooks.loaded()!==this.current.job;
       $('writePart').disabled=busy||this.hooks.dirty();
       $('writePart').checked=this.writes.get(this.part)===this.current?.job;

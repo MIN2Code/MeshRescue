@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <title>薄面拯救器 · Mesh Rescue v1.4.1</title>
+  <title>薄面拯救器 · Mesh Rescue v1.5.0</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./project.css">
   <link rel="icon" type="image/svg+xml" href="./mark.svg">
@@ -12,7 +12,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><img src="./mark.svg" width="35" height="35" alt=""><div>薄面拯救器<small>Mesh Rescue v1.4.1</small></div></div>
+  <div class="brand"><img src="./mark.svg" width="35" height="35" alt=""><div>薄面拯救器<small>Mesh Rescue v1.5.0</small></div></div>
   <a id="projectBack" hidden><i data-icon="left"></i>返回工程</a>
   <div class="file" id="file" hidden><i data-icon="cube"></i><span id="filename"></span></div>
   <div class="actions">
@@ -105,13 +105,14 @@
       <div id="modes" class="panel" role="group" aria-label="模型操作">
         <button title="旋转与平移 (V)" data-mode="orbit" aria-pressed="true"><i data-icon="rotate"></i><span>旋转</span></button>
         <button title="标记禁止修改的面 (P)" data-mode="protect"><i data-icon="shield"></i><span>保护</span></button>
-        <button title="指定优先修复的面 (B)" data-mode="force"><i data-icon="brush"></i><span>修复</span></button>
+        <button title="涂选修复区域 (B)" data-mode="force"><i data-icon="brush"></i><span>修复</span></button>
         <button title="擦除面标记 (E)" data-mode="erase"><i data-icon="erase"></i><span>擦除</span></button>
       </div>
       <div id="brushSettings" class="panel" hidden>
         <label for="radius">笔刷半径 <output id="radiusLabel">20 px</output></label>
         <input type="range" id="radius" min="4" max="80" step="1" value="20">
         <div class="counts"><span class="protect">保护 <b id="countProtect">0</b></span><span class="force">修复 <b id="countForce">0</b></span></div>
+        <button id="addOpposite" hidden disabled title="按目标厚度，补选与紫色区域配对的薄壁另一面。跳过保护面，可撤销。"><i data-icon="stack"></i>补选薄壁背面</button>
         <div class="row"><button id="undo" title="撤销上一次标记 (Ctrl+Z)" disabled><i data-icon="undo"></i>撤销</button><button id="clear" disabled>清空</button></div>
       </div>
     </div>
@@ -174,8 +175,9 @@
       </section>
       <section id="results" hidden>
         <h2><i data-icon="report"></i><span id="resultsTitle">检测结果</span><span id="verified"></span></h2>
+        <p id="selectionResult" hidden></p>
         <div id="coverage" hidden>
-          <div class="row"><span>原缺失采样点恢复率</span><strong id="rate"></strong></div>
+          <div class="row"><span id="rateTitle">原缺失采样点恢复率</span><strong id="rate"></strong></div>
           <div class="meter"><div></div></div>
           <div class="row stats"><div>原缺失<b id="missing"></b></div><div>已恢复<b id="recovered"></b></div><div>新增缺失<b id="lost"></b></div></div>
           <p id="net"></p>
@@ -241,6 +243,16 @@
       <a id="partListLink" hidden>返回工程，勾选要写回的零件</a>
       <label id="writeOne" hidden><input type="checkbox" id="writePart">将此结果写回新 3MF</label>
       <div id="repairScope" hidden></div>
+      <div id="scopeBox" hidden>
+        <div class="scopeRow">
+          <span id="scopeLabel">修复范围</span>
+          <div class="switch" role="group" aria-labelledby="scopeLabel">
+            <button id="scopeAll" aria-pressed="true">整个模型</button>
+            <button id="scopeSelected" aria-pressed="false">仅选区</button>
+          </div>
+        </div>
+        <p id="scopeHint" role="status" hidden></p>
+      </div>
       <button class="primary" id="run" disabled><i data-icon="repair"></i><span>一键修复并复切</span></button>
       <div id="writeBar" hidden>
         <div class="row"><span id="writeScope"></span><button class="plain" id="writeAll">全选可写回</button></div>

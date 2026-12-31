@@ -11,10 +11,10 @@ from guard import collisions
 from paths import Toolpath
 import bbs
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 DEFAULTS = dict(mode="classic", verify=True, layer_height=.08, target=.45,
                 max_move=.18, protect=[], force=[], direction='auto', max_passes=3,
-                shape_guard=True)
+                shape_guard=True, scope='all')
 ROOT = Path(__file__).resolve().parent
 SAMPLE_FILE = ROOT/"local_sample.txt"
 SAMPLE = Path(SAMPLE_FILE.read_text(encoding="utf-8-sig").strip()) if SAMPLE_FILE.exists() else ROOT/"sample.stl"
@@ -62,6 +62,13 @@ def parameters(raw, faces, *, project_layer=None):
     for key in ('protect','force'):
         if not isinstance(p[key],list) or len(p[key])>faces or not all(type(x) is int and 0<=x<faces for x in p[key]):
             raise ValueError("笔刷面号与该模型不匹配。")
+    if p['scope'] not in ('all','selected'):
+        raise ValueError("请选择整个模型或仅选中区域。")
+    if p['scope']=='selected':
+        protected=set(p['protect'])
+        p['force']=[i for i in p['force'] if i not in protected]
+        if not p['force']:
+            raise ValueError("请先用紫色修复笔刷涂选要修复的区域。蓝色保护区不会参与修复。")
     return p
 
 
@@ -122,8 +129,10 @@ def layer_files(folder, before, after, bounds, issues=None):
     dump(folder/'layers.json',dict(z=[round(h-off[2],5) for h in z],print_z=z,issues=issues or [],**links))
 
 
-def compare(s,before,after,target):
+def compare(s,before,after,target,*,pairs=None):
     scope=s.width<target
+    if pairs is not None:
+        scope &= pairs
     gap=scope & ~before
     missing=scope & ~after
     weight=s.area[s.src]
@@ -159,6 +168,7 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
     s=scan if scan is not None else geo.Scan.read(source/'scan.npz')
     project_layer=float(profile.settings['layer_height']) if profile is not None else None
     p=parameters(params,len(s.f),project_layer=project_layer)
+    region=geo.Selection(s,p['force']) if p['scope']=='selected' else None
     stats=summary(s)
     warnings=[]
     source_stl=source/'original.stl'
@@ -208,7 +218,7 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
                 warnings.append('未获得可用薄壁或窄缝截面，请手动核对。')
         else:
             warnings.append('大模型已跳过额外的逐层窄缝检查。')
-    plan=Feedback(s,missing,sections,proposal['target'],p['max_move'])
+    plan=Feedback(s,missing,sections,proposal['target'],p['max_move'],region=region)
     plan.events=None
     if before is not None:
         report['raft_lift_mm']=before.raft_lift
@@ -253,6 +263,15 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
         stats.update(chosen.stats,passes=len(history),selected_pass=chosen.turn,
                      section_before=None,section_after=None,gap_risks=None)
         report.update(chosen.report,passes=history,stop_reason=stop)
+        if region is not None:
+            changed=(chosen.motion[s.f]>0).any(axis=1)
+            if changed[~region.faces].any():
+                raise ValueError('选区外的面发生位移，已停止导出。')
+            selection=dict(faces=int(region.faces.sum()),interior_vertices=int(region.free.sum()),
+                           changed_faces=int(changed.sum()))
+            if before is not None:
+                selection.update(compare(s,~missing,chosen.reached,p['target'],pairs=region.pairs))
+            stats['selection']=selection
         if not chosen.turn:
             warnings.append('候选修复没有净收益，已保留原件。')
         if stop.startswith('第 '):
@@ -298,13 +317,15 @@ def execute(folder,source,params,*,reference=None,scan=None,baseline=None,fix=No
             files.update(project=base+'project',layers=base+'layers')
         else:
             warnings.append('仅几何增厚，尚未验证切片走线。')
-        if not stats['moved'] and chosen.turn:
+        if not stats['moved'] and chosen.turn and region is not None:
+            warnings.append('选区内没有可安全增厚的薄壁。可扩大紫色选区，或旋转后补选薄壁另一侧。')
+        elif not stats['moved'] and chosen.turn:
             warnings.append('未移动顶点，请检查目标厚度和笔刷范围。')
         flags.tofile(folder/'flags.bin')
         if contact is not None:
             flags[s.src[scope & ~reached]]=2
         info=report.get('topology',{})
-        updated=np.delete(flags[good],np.asarray(info.get('removed_indices',[]),int)) if chosen.turn else flags
+        updated=np.delete(flags[good],np.asarray(info.get('removed_indices',[]),int)) if chosen.turn and region is None else flags
         updated=np.r_[updated,np.full(info.get('added_faces',0),4,np.uint8)]
         if len(updated)!=report['output_faces']:
             raise ValueError("修复面序号不一致。")

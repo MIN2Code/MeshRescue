@@ -159,9 +159,9 @@ def scan(folder,state,doc,*,large=True):
 
 def request_params(row, raw, brush):
     if not isinstance(raw,dict) or not raw.keys() <= {'verify','direction','target','max_move','shape_guard',
-                                                       'mode','max_passes','force','protect'}:
+                                                       'mode','max_passes','force','protect','scope'}:
         raise ValueError('修复参数无效。')
-    if not brush and (raw.get('force') or raw.get('protect')):
+    if not brush and (raw.get('scope','all')!='all' or raw.get('force') or raw.get('protect')):
         raise ValueError('笔刷只能用于单件。')
     opt={'mode':'project','max_passes':2,'verify':bool(row['verify']),**raw}
     if opt['verify'] and not row['verify']:

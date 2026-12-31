@@ -62,9 +62,10 @@ def detailed_candidate(s,p,turn,plan,details,baseline,fix,progress):
     joint,tips=plan.joint,plan.tips
     v,lock=geo.propose(s,target=target,max_move=p['max_move'],protect=p['protect'],
                        force=p['force'],missing=plan.active,share=share,limit=cap,
-                       boost=boost,cross=cross,joint=joint.cap if joint is not None else None)
+                       boost=boost,cross=cross,joint=joint.cap if joint is not None else None,
+                       region=plan.region)
     info=dict(chords=0 if cross is None else len(cross.a),
-              raised_targets=int(np.count_nonzero(boost[plan.missing])),
+              raised_targets=int(np.count_nonzero(boost[plan.missing & plan.active])),
               rollback_zones=len(plan.gaps)+(len(plan.defects) if turn==2 else 0),
               retry_probes=int((plan.active&~plan.missing).sum()))
     bound=bound_motion(s,cap,cross,joint,tips) if joint is not None else cap.copy()
@@ -73,6 +74,8 @@ def detailed_candidate(s,p,turn,plan,details,baseline,fix,progress):
         # can also address the ordinary thin-wall targets, from the same input.
         if not hasattr(plan,'neck_delta') or turn==2:
             travel=np.full(len(s.v),p['max_move'])
+            if plan.region is not None:
+                travel[~plan.region.free]=0.
             if joint is not None:
                 travel=np.minimum(travel,np.minimum(joint.cap,tips.cap))
             plan.neck_delta=continuity.intervention(s,plan.events,travel,lock,
@@ -108,11 +111,13 @@ def detailed_candidate(s,p,turn,plan,details,baseline,fix,progress):
     if (motion>cap+1e-5).any():
         raise ValueError("STL 存储精度不足，超出位移限制。")
     good=s.area>1e-14
-    faces=s.f[good]
-    if s.inverted:
+    # A local edit must preserve even unpainted degenerate faces and the
+    # input winding. Full-model cleanup is not a local operation.
+    faces=s.f if plan.region is not None else s.f[good]
+    if s.inverted and plan.region is None:
         faces=faces[:,::-1].copy()
     new_v,new_f=v,faces
-    if fix:
+    if fix and plan.region is None:
         progress("修补微小网格缺陷")
         protected=np.flatnonzero(lock[faces].all(axis=1) | np.isin(np.flatnonzero(good),p['protect']))
         new_v,new_f,patch=fix(v,faces,si_mask=baseline,protect=protected)
@@ -120,7 +125,7 @@ def detailed_candidate(s,p,turn,plan,details,baseline,fix,progress):
     _,counts,_=geo.edges(new_f,len(new_v))
     info.update(boundary_edges=int(np.sum(counts==1)),multi_edges=int(np.sum(counts>2)),
                 output_bounds=[new_v.min(axis=0).tolist(),new_v.max(axis=0).tolist()],
-                output_faces=len(new_f),removed_degenerate_faces=int((~good).sum()))
+                output_faces=len(new_f),removed_degenerate_faces=int(len(s.f)-len(faces)))
     biased=0
     if share is not None:
         auto=plan.active|np.isin(s.src,p['force'])|np.isin(s.dst,p['force'])
@@ -205,6 +210,12 @@ def select(s,p,workdir,source_stl,original,original_gcode,plan,sections,details,
                 cand.hits=sections.hits(cand.tool)
                 cand.audit=sections.summary(cand.tool,cand.hits)
             cand.score=grade(stats,cand.audit)
+            if plan.region is not None:
+                local=compare(s,~plan.missing,cand.reached,p['target'],pairs=plan.region.pairs)
+                # Global coverage or an unrelated seam cannot mask a net
+                # loss in the region that the user actually asked to repair.
+                if grade(local,None)<0:
+                    cand.score=-1.
             if getattr(plan,'events',None) is not None:
                 from types import SimpleNamespace
                 mesh=SimpleNamespace(v=geo.load_stl(stl).reshape(-1,3).astype(float),

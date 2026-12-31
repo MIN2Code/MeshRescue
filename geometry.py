@@ -135,8 +135,21 @@ def diffusion(v, e):
     return sparse.diags(1 / np.maximum(np.asarray(a.sum(axis=1)).ravel(), .25)) @ a
 
 
+class Selection:
+    """Only vertices incident exclusively to painted faces may move."""
+    def __init__(self,s,painted):
+        self.faces=np.zeros(len(s.f),bool)
+        self.faces[painted]=True
+        self.pairs=self.faces[s.src] | self.faces[s.dst]
+        self.free=np.zeros(len(s.v),bool)
+        self.free[s.f[self.faces]]=True
+        self.free[s.f[~self.faces]]=False
+        if not self.free.any():
+            raise ValueError('选区没有可移动的内部顶点。请扩大紫色选区，覆盖薄壁周围的一圈面。')
+
+
 def propose(s, *, target=.45, max_move=.18, missing=None, protect=(), force=(),
-            share=None, limit=None, boost=None, cross=None, joint=None):
+            share=None, limit=None, boost=None, cross=None, joint=None, region=None):
     """Area-weighted constraints on opposing faces, with short geodesic falloff."""
     v,f = s.v,s.f
     hard = np.zeros(len(v),bool)
@@ -149,6 +162,11 @@ def propose(s, *, target=.45, max_move=.18, missing=None, protect=(), force=(),
     use = (s.width < target)
     if missing is not None:
         use &= missing | forced
+    if region is not None:
+        use &= region.pairs
+        # Like a joint, a selection edge pins shared corners but still lets
+        # the interior corners of a boundary triangle accept displacement.
+        joint=np.where(region.free, np.inf if joint is None else joint, 0.)
     a,b = s.src[use],s.dst[use]
     move=s.axis[use]
     ratio=share[use] if share is not None else np.full(len(a),.5)

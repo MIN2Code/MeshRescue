@@ -17,6 +17,7 @@ body:
         - 薄壁消失或有孔洞
         - 路径断开或折返
         - 表面变形或尖端鼓包
+        - 笔刷漏选、误选或选区外发生变化
         - 窄缝粘连或装配尺寸变化
         - 3MF 导入、回填或整盘复切异常
         - 切片失败、程序报错或无法启动
@@ -28,7 +29,7 @@ body:
     id: environment
     attributes:
       label: 软件与系统版本
-      placeholder: "例如 Mesh Rescue 1.4.1 免安装版，Windows 11，Bambu Studio 2.9.2"
+      placeholder: "例如 Mesh Rescue 1.5.0 免安装版，Windows 11，Bambu Studio 2.9.2"
     validations:
       required: true
   - type: input
@@ -43,7 +44,7 @@ body:
     id: steps
     attributes:
       label: 如何复现，预期和实际结果有什么区别？
-      description: 请注明 STL 或 3MF、方向与缩放、目标厚度、位移上限、保形设置、轮数和是否复切。用了保护笔刷也请说明。
+      description: 请注明 STL 或 3MF、方向与缩放、目标厚度、位移上限、保形设置、轮数和是否复切。若使用了笔刷，请说明修复范围、笔刷类型和半径。
       placeholder: "例如，导入多盘 3MF，选中第一盘，修复两轮，回填后仍能看到中间裙褶漏线。"
     validations:
       required: true

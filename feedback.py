@@ -15,6 +15,7 @@ class Chords:
     extra: np.ndarray
     weight: np.ndarray
     cap: np.ndarray
+    rows: np.ndarray = None
 
 
 class Sections:
@@ -36,7 +37,7 @@ class Sections:
                          self.excluded,self.empty)
 
 
-def backproject(s, rows, target, sides=None, inner=False):
+def backproject(s, rows, target, sides=None, inner=False, *, region=None):
     """Turn missing XY intervals into new opposite triangle constraints.
 
     Confirm the two faces by ray casting from the solid midpoint. Reject
@@ -61,6 +62,9 @@ def backproject(s, rows, target, sides=None, inner=False):
     n=len(rows)
     valid=(indices>=0)&(np.abs(distance-np.tile(half,2))<.003)&(dot>.16)
     use=valid[:n]&valid[n:]&(indices[:n]!=indices[n:])&(rows[:,3]<target)
+    if region is not None:
+        ids=np.flatnonzero(use)
+        use[ids] &= region.faces[indices[ids]] | region.faces[indices[ids+n]]
     if not np.any(use):
         return None
     a,b=indices[:n][use],indices[n:][use]
@@ -78,7 +82,7 @@ def backproject(s, rows, target, sides=None, inner=False):
     na=np.bincount(a,minlength=len(s.f))[a]
     nb=np.bincount(b,minlength=len(s.f))[b]
     weight=.18/np.sqrt(np.maximum(na,nb))
-    return Chords(a,b,axis,share,extra,weight,cap)
+    return Chords(a,b,axis,share,extra,weight,cap,np.flatnonzero(use) if region is not None else None)
 
 
 def residual_limits(s, missed, hazards, *, target, turn, max_move, base_cap=None):
@@ -101,8 +105,9 @@ def residual_limits(s, missed, hazards, *, target, turn, max_move, base_cap=None
 
 
 class Feedback:
-    def __init__(self,s,missing,sections,target,max_move):
+    def __init__(self,s,missing,sections,target,max_move,*,region=None):
         self.s=s
+        self.region=region
         self.target=target
         self.max_move=max_move
         self.missing=missing & (s.width<target)
@@ -115,8 +120,12 @@ class Feedback:
         self.misses=np.empty((0,3))
         self.cross=None
         if sections is not None:
-            rows=sections.grid[~sections.gap&~sections.base&(sections.grid[:,3]<target)]
-            self.cross=backproject(s,rows,target)
+            initial=~sections.gap&~sections.base&(sections.grid[:,3]<target)
+            self.cross=backproject(s,sections.grid[initial],target,region=region)
+            if region is not None:
+                self.local_rows=np.zeros(len(initial),bool)
+                if self.cross is not None:
+                    self.local_rows[np.flatnonzero(initial)[self.cross.rows]]=True
 
     def extra_faces(self):
         return () if self.cross is None else np.r_[self.cross.a,self.cross.b]
@@ -124,7 +133,10 @@ class Feedback:
     def update(self,reached,hits):
         self.prev=(~reached)&(self.s.width<self.target)
         self.defects=self.s.mid[self.prev & ~self.missing]
-        self.misses=self.s.mid[self.prev & self.missing]
+        residual=self.prev & self.missing
+        if self.region is not None:
+            residual &= self.region.pairs
+        self.misses=self.s.mid[residual]
         if self.sections is not None:
             sec=self.sections
             self.dropped=sec.base & ~hits & ~sec.gap
@@ -132,6 +144,8 @@ class Feedback:
             self.gaps=np.vstack((self.gaps,sec.grid[bad,:3]))
             self.defects=np.vstack((self.defects,sec.grid[~sec.gap&~hits&sec.base,:3]))
             still=~sec.gap&~hits&~sec.base&(sec.grid[:,3]<self.target)
+            if self.region is not None:
+                still &= self.local_rows
             self.misses=np.vstack((self.misses,sec.grid[still,:3]))
 
     def plan(self,turn,direction,details):
@@ -141,6 +155,9 @@ class Feedback:
         # of its sides explicitly. Keep gap rollback and hard locks throughout.
         retry=turn>=3
         self.active=(self.missing | self.prev) if retry else self.missing
+        if self.region is not None:
+            # Preserve full-model evidence for the safety checks and report.
+            self.active=self.active & self.region.pairs
         cap,boost=residual_limits(s,self.misses,self.gaps,target=self.target,
                                   max_move=self.max_move,turn=turn,
                                   base_cap=details.cap if details is not None else None)
@@ -156,7 +173,7 @@ class Feedback:
         c=self.cross
         if retry and self.dropped is not None and self.dropped.any():
             sec=self.sections
-            c=backproject(s,sec.grid[~sec.gap & (~sec.base | self.dropped)],self.target)
+            c=backproject(s,sec.grid[~sec.gap & (~sec.base | self.dropped)],self.target,region=self.region)
         if turn>1 and c is not None:
             from dataclasses import replace
             share=c.share if details is None else details.for_pairs(c.a,c.b,inner=direction=='inner')
